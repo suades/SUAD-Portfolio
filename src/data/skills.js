@@ -56,21 +56,6 @@ const skills = [
       { name: "Linux", icon: "devicon-linux-plain colored" },
     ],
   },
-  {
-    group: "AI & Concepts",
-    items: [
-      { name: "LLM Agents", icon: "" },
-      { name: "RAG", icon: "" },
-      { name: "Prompt Engineering", icon: "" },
-      { name: "LLM-as-a-Judge", icon: "" },
-      { name: "NLP", icon: "" },
-      { name: "Deep Learning", icon: "" },
-      { name: "Graph Neural Networks", icon: "" },
-      { name: "Distributed Systems", icon: "" },
-      { name: "Networking", icon: "" },
-      { name: "Cloud Computing", icon: "" },
-    ],
-  },
 ];
 
 export default skills;

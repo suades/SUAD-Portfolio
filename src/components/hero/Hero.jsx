@@ -6,7 +6,6 @@ import socials from "../../data/socials";
 import "./hero.css";
 
 const EASE = [0.22, 1, 0.36, 1];
-const PLAYED_KEY = "suad-intro-played";
 
 const revealContainer = {
   hidden: {},
@@ -17,28 +16,13 @@ const revealItem = {
   show: { opacity: 1, y: 0, transition: { duration: 0.6, ease: EASE } },
 };
 
-function readPlayed() {
-  try {
-    return localStorage.getItem(PLAYED_KEY) === "1";
-  } catch (e) {
-    return false;
-  }
-}
-
 function Hero() {
   const reduce = useReducedMotion();
-  const [played] = useState(readPlayed);
-  const instant = played || reduce;
-  const [introDone, setIntroDone] = useState(instant);
+  // The intro plays once per page load (mount). Scrolling never remounts the
+  // hero, so it won't replay while scrolling; a fresh load/new tab plays it again.
+  const [introDone, setIntroDone] = useState(reduce);
 
-  const handleDone = () => {
-    setIntroDone(true);
-    try {
-      localStorage.setItem(PLAYED_KEY, "1");
-    } catch (e) {
-      /* ignore */
-    }
-  };
+  const handleDone = () => setIntroDone(true);
 
   const go = (id) => (e) => {
     e.preventDefault();
@@ -51,7 +35,7 @@ function Hero() {
       <div className="hero-inner container">
         <motion.span
           className="eyebrow"
-          initial={instant ? false : { opacity: 0, y: 12 }}
+          initial={reduce ? false : { opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.5, ease: EASE }}
         >
@@ -59,13 +43,13 @@ function Hero() {
         </motion.span>
 
         <h1 className="hero-name gradient-text">
-          <NameMorph skip={played} onDone={handleDone} />
+          <NameMorph onDone={handleDone} />
         </h1>
 
         <motion.div
           className="hero-reveal"
           variants={revealContainer}
-          initial={instant ? false : "hidden"}
+          initial={reduce ? false : "hidden"}
           animate={introDone ? "show" : "hidden"}
         >
           <motion.div className="hero-cta" variants={revealItem}>
