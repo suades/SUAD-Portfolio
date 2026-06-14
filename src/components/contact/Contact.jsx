@@ -80,6 +80,9 @@ function Contact() {
               value={form.email}
               onChange={onChange}
               autoComplete="email"
+              spellCheck="false"
+              autoCapitalize="off"
+              inputMode="email"
               placeholder="you@example.com"
             />
           </div>

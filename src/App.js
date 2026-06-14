@@ -12,9 +12,12 @@ import Contact from "./components/contact/Contact";
 function App() {
   return (
     <>
+      <a href="#home" className="skip-link">
+        Skip to content
+      </a>
       <Background />
       <Header />
-      <main>
+      <main id="main">
         <Hero />
         <About />
         <Projects />
