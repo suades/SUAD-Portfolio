@@ -26,18 +26,17 @@ function ProjectCard({ project }) {
       >
         <span className="pcard-top">
           <span className={`pcard-badge ${meta.cls}`}>{meta.label}</span>
-          <span className={`pcard-date ${project.date === "TODO" ? "is-tbd" : ""}`}>
-            {project.date === "TODO" ? "date TBD" : project.date}
+          <span className="pcard-top-right">
+            <span className={`pcard-date ${project.date === "TODO" ? "is-tbd" : ""}`}>
+              {project.date === "TODO" ? "date TBD" : project.date}
+            </span>
+            <FiChevronDown className="pcard-chevron" />
           </span>
         </span>
 
         <span className="pcard-title">{project.title}</span>
         {project.org && <span className="pcard-org">{project.org}</span>}
         <span className="pcard-hook">{project.hook}</span>
-
-        <span className="pcard-more">
-          <FiChevronDown className="pcard-chevron" />
-        </span>
       </button>
 
       <AnimatePresence initial={false}>

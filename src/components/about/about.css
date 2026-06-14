@@ -15,7 +15,7 @@
   font-weight: 600;
 }
 .about-personal {
-  color: var(--text-dim) !important;
+  color: var(--text-muted) !important;
 }
 
 .about-stats {
