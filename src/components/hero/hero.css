@@ -17,6 +17,13 @@
   gap: var(--sp-5);
 }
 
+.hero-reveal {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-5);
+}
+
 .hero-name {
   font-family: var(--font-head);
   font-weight: 700;
@@ -199,27 +206,16 @@
   font-size: 1.4rem;
   display: inline-flex;
   opacity: 0;
-  animation: hero-scroll-in 0.6s var(--ease-out) 5.4s both;
+  transition: opacity 0.6s var(--ease-out), color 0.2s ease;
+}
+.hero-scroll.is-visible {
+  opacity: 1;
 }
 .hero-scroll:hover {
   color: var(--accent-1);
 }
-@media (prefers-reduced-motion: reduce) {
-  .hero-scroll {
-    opacity: 1;
-    animation: none;
-  }
-}
 .hero-scroll svg {
   animation: arrow-bounce 1.6s ease-in-out infinite;
-}
-@keyframes hero-scroll-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
 }
 @keyframes arrow-bounce {
   0%,

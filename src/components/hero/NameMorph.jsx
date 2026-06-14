@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useReducedMotion } from "framer-motion";
 
 const FULL = "Shlok Urvee Amit Desai";
@@ -10,6 +10,7 @@ const WORDS = [
 ];
 const TYPE_MS = 115; // spell-out speed
 const HOLD_MS = 950; // pause on the full name before morphing
+const MORPH_MS = 1500; // must match the .mw-ch transition duration in hero.css
 
 /**
  * The full name, each word split into its initial + the rest. Toggling
@@ -36,17 +37,34 @@ function MorphWord({ compact }) {
 }
 
 /**
- * Spells the name out (typewriter), holds, then morphs it into S.U.A.D.
- * Static "S.U.A.D" under prefers-reduced-motion. Accessible name via sr-only.
+ * Spells the name out (typewriter), holds, then morphs it into S.U.A.D, and
+ * calls onDone when the whole sequence is finished. When `skip` is set (the
+ * intro already played once) or under prefers-reduced-motion, it renders the
+ * final "S.U.A.D" immediately and fires onDone right away. Accessible name via
+ * an sr-only span.
  */
-function NameMorph() {
+function NameMorph({ skip, onDone }) {
   const reduce = useReducedMotion();
-  const [typed, setTyped] = useState(0);
-  const [phase, setPhase] = useState("typing"); // typing | expanded | compact
+  const instant = skip || reduce;
+  const [typed, setTyped] = useState(instant ? FULL.length : 0);
+  const [phase, setPhase] = useState(instant ? "compact" : "typing"); // typing | expanded | compact
+  const onDoneRef = useRef(onDone);
+  onDoneRef.current = onDone;
+  const firedRef = useRef(false);
+
+  const fireDone = () => {
+    if (!firedRef.current) {
+      firedRef.current = true;
+      if (onDoneRef.current) onDoneRef.current();
+    }
+  };
 
   // Typewriter spell-out, then move to the (un-morphed) expanded name.
   useEffect(() => {
-    if (reduce) return undefined;
+    if (instant) {
+      fireDone();
+      return undefined;
+    }
     setTyped(0);
     setPhase("typing");
     let i = 0;
@@ -59,7 +77,8 @@ function NameMorph() {
       }
     }, TYPE_MS);
     return () => clearInterval(id);
-  }, [reduce]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [instant]);
 
   // After a beat on the full name, trigger the morph (CSS handles the rest).
   useEffect(() => {
@@ -68,7 +87,15 @@ function NameMorph() {
     return () => clearTimeout(t);
   }, [phase]);
 
-  if (reduce) {
+  // Once the morph transition has finished, the intro is done.
+  useEffect(() => {
+    if (instant || phase !== "compact") return undefined;
+    const t = setTimeout(fireDone, MORPH_MS);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase, instant]);
+
+  if (instant) {
     return (
       <span className="name-morph">
         <span className="sr-only">Shlok Desai</span>
