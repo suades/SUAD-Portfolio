@@ -1,0 +1,124 @@
+.about-grid {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr;
+  gap: var(--sp-7);
+  align-items: start;
+}
+
+.about-bio p {
+  color: var(--text-muted);
+  margin-bottom: var(--sp-4);
+  font-size: 1.05rem;
+}
+.about-bio strong {
+  color: var(--text);
+  font-weight: 600;
+}
+.about-personal {
+  color: var(--text-dim) !important;
+}
+
+.about-stats {
+  display: flex;
+  gap: var(--sp-6);
+  margin-top: var(--sp-5);
+  flex-wrap: wrap;
+}
+.about-stat {
+  display: flex;
+  flex-direction: column;
+}
+.about-stat-value {
+  font-family: var(--font-head);
+  font-size: 2rem;
+  font-weight: 700;
+  line-height: 1;
+}
+.about-stat-label {
+  font-size: 0.85rem;
+  color: var(--text-muted);
+  margin-top: 4px;
+}
+
+.about-photo {
+  display: flex;
+  justify-content: center;
+}
+.about-photo-frame {
+  position: relative;
+  border-radius: var(--radius-lg);
+  padding: 4px;
+  background: var(--accent-grad);
+  max-width: 320px;
+  width: 100%;
+  box-shadow: var(--shadow-card);
+}
+.about-photo-frame img {
+  border-radius: calc(var(--radius-lg) - 4px);
+  width: 100%;
+  height: auto;
+  object-fit: cover;
+  display: block;
+}
+
+/* ---------- Skills ---------- */
+.skills {
+  margin-top: var(--sp-8);
+}
+.skills-title {
+  font-size: 1.5rem;
+  margin-bottom: var(--sp-5);
+}
+.skills-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: var(--sp-5);
+}
+.skill-group-label {
+  display: block;
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--accent-1);
+  margin-bottom: var(--sp-3);
+}
+.skill-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.skill-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 0.9rem;
+  font-weight: 500;
+  color: var(--text);
+  transition: transform 0.18s var(--ease-out), border-color 0.18s ease, background 0.18s ease;
+}
+.skill-chip:hover {
+  transform: translateY(-2px);
+  border-color: var(--border-strong);
+  background: var(--surface-2);
+}
+.skill-chip i {
+  font-size: 1.2rem;
+}
+
+@media (max-width: 860px) {
+  .about-grid {
+    grid-template-columns: 1fr;
+    gap: var(--sp-6);
+  }
+  .about-photo {
+    order: -1;
+  }
+  .about-photo-frame {
+    max-width: 240px;
+  }
+}
