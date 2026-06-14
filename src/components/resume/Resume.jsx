@@ -7,7 +7,7 @@ const PDF = "/Shlok_Desai_Grad_Resume.pdf";
 
 function Resume() {
   return (
-    <Section id="resume" eyebrow="Résumé" title="Résumé">
+    <Section id="resume" eyebrow="Resume" title="Resume">
       <p className="section-lead">
         The short version of everything above — one page, always up to date.
       </p>
@@ -22,7 +22,7 @@ function Resume() {
       </div>
 
       <div className="resume-frame">
-        <iframe src={`${PDF}#view=FitH`} title="Shlok Desai résumé" loading="lazy" />
+        <iframe src={`${PDF}#view=FitH`} title="Shlok Desai resume" loading="lazy" />
       </div>
     </Section>
   );

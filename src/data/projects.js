@@ -1,7 +1,12 @@
 // Single source of truth for the Projects section.
 // category: "in-progress" | "team" | "personal"
-// date: use "TODO" where unknown (rendered as a subtle "date TBD" chip).
-// github / demo: empty string => link hidden.
+// date: "TODO" where unknown (rendered as a subtle "date TBD" chip).
+// tech / results: bullet arrays shown when a card is expanded.
+// github: real repo where known; otherwise the GitHub profile as a placeholder
+//   (marked PLACEHOLDER below) for Shlok to swap in the real repo link.
+// demo: empty string => button hidden.
+
+const PROFILE = "https://github.com/suades"; // PLACEHOLDER github links point here
 
 const projects = [
   {
@@ -10,12 +15,25 @@ const projects = [
     date: "TODO",
     category: "in-progress",
     hook: "A personal AI assistant that plans and executes multi-step tasks across your apps.",
-    details: [
-      "Built on an LLM agent loop with tool-calling, persistent memory, and retrieval-augmented context.",
-      "Orchestrates external APIs and maintains state across sessions to automate everyday workflows.",
+    tech: [
+      "Python LLM agent loop with a planner/executor pattern and structured tool-calling.",
+      "Retrieval-augmented memory over a vector store for durable, long-term context.",
+      "Pluggable integrations to external apps and APIs with guardrails and validation.",
     ],
-    tags: ["Python", "LLM Agents", "RAG", "Tool-Calling"],
-    github: "",
+    results: [
+      "Turns a single natural-language prompt into a completed multi-step workflow.",
+      "Maintains state and context across sessions for coherent, long-running tasks.",
+    ],
+    tags: [
+      "Python",
+      "LLM Agents",
+      "RAG",
+      "Tool-Calling",
+      "Prompt Engineering",
+      "Vector DB",
+      "AI Engineering",
+    ],
+    github: "https://github.com/suades/personal-agent",
     demo: "",
   },
   {
@@ -24,12 +42,26 @@ const projects = [
     date: "TODO",
     category: "in-progress",
     hook: "A social travel network that turns your photos into a shareable map.",
-    details: [
-      "Extracts EXIF geolocation from uploaded images, reverse-geocodes it, and plots journeys on an interactive world map.",
-      "Builds a sharable “virtual passport” and a social graph to explore friends' travels.",
+    tech: [
+      "Parses EXIF geolocation from uploaded photos and reverse-geocodes coordinates to places.",
+      "Plots trips on an interactive world map and builds a per-user “virtual passport.”",
+      "Social graph so users can follow friends and explore each other's travels.",
     ],
-    tags: ["EXIF/Geodata", "Mapping", "Reverse Geocoding", "Social Graph"],
-    github: "",
+    results: [
+      "Transforms a camera roll into an automatic, shareable travel timeline.",
+      "Connects travelers through a visual, map-first social feed.",
+    ],
+    tags: [
+      "JavaScript",
+      "React",
+      "Mapping",
+      "EXIF / Geodata",
+      "Reverse Geocoding",
+      "Social Graph",
+      "Full-Stack",
+      "Databases",
+    ],
+    github: PROFILE, // PLACEHOLDER
     demo: "",
   },
   {
@@ -38,12 +70,23 @@ const projects = [
     date: "TODO",
     category: "in-progress",
     hook: "Generates and refines tailored software-project ideas for developers.",
-    details: [
-      "Profiles a developer's skills and goals, then uses an LLM to propose scoped project concepts.",
-      "Suggests tech stacks, milestones, and difficulty estimates for each idea.",
+    tech: [
+      "Profiles a developer's skills and goals, then prompts an LLM for scoped project concepts.",
+      "Returns suggested tech stacks, milestones, and difficulty estimates as structured output.",
+      "Runs an LLM-as-a-judge pass to rank and refine candidate ideas.",
     ],
-    tags: ["LLM", "Prompt Engineering", "Recommendation"],
-    github: "",
+    results: [
+      "Turns “I don't know what to build” into a concrete, scoped project plan in seconds.",
+    ],
+    tags: [
+      "Python",
+      "LLM",
+      "Prompt Engineering",
+      "LLM-as-a-Judge",
+      "Recommendation",
+      "AI Engineering",
+    ],
+    github: PROFILE, // PLACEHOLDER
     demo: "",
   },
   {
@@ -52,12 +95,25 @@ const projects = [
     date: "Aug 2025",
     category: "personal",
     hook: "A C++ tool that benchmarks and tunes PCIe SSD throughput.",
-    details: [
-      "Automated parameter sweeps of block sizes (4K–1M) and queue depths (1–32), reaching +1 GB/s throughput and −40% latency.",
-      "Parsed and visualized performance logs into CSV to find optimal configs (7,900% bandwidth improvement) while keeping latency under 1 ms.",
+    tech: [
+      "C++ benchmarking harness on Linux driving PCIe SSD reads and writes.",
+      "Automated parameter sweeps across block sizes (4K–1M) and queue depths (1–32).",
+      "Parses raw performance logs into CSV reports for analysis and visualization.",
     ],
-    tags: ["C++", "Linux", "Performance"],
-    github: "",
+    results: [
+      "Raised throughput by over 1 GB/s and cut latency by 40%.",
+      "Identified optimal configs hitting a 7,900% bandwidth improvement while keeping latency under 1 ms.",
+    ],
+    tags: [
+      "C++",
+      "Linux",
+      "Performance Optimization",
+      "Benchmarking",
+      "Systems Programming",
+      "Concurrency",
+      "Data Analysis",
+    ],
+    github: PROFILE, // PLACEHOLDER
     demo: "",
   },
   {
@@ -66,12 +122,26 @@ const projects = [
     date: "Jul 2025",
     category: "personal",
     hook: "A multithreaded MapReduce engine in C with io_uring.",
-    details: [
-      "Cut runtime 3.8× on 8 GB of GPU telemetry; processed 200M+ rows from the MIT Supercloud dataset.",
-      "Derived per-core and global utilization, power, and thermal metrics with per-core reducers + histograms for scalable, memory-safe analysis.",
+    tech: [
+      "Custom MapReduce framework in C using io_uring for asynchronous I/O.",
+      "Per-core mappers and reducers with histograms to avoid memory bottlenecks.",
+      "Processes the MIT Supercloud GPU telemetry dataset (200M+ rows).",
     ],
-    tags: ["C", "io_uring", "MapReduce", "Multithreading"],
-    github: "",
+    results: [
+      "Reduced runtime 3.8× on 8 GB of telemetry data.",
+      "Derived per-core and global utilization, power, and thermal metrics to surface load imbalances.",
+    ],
+    tags: [
+      "C",
+      "io_uring",
+      "MapReduce",
+      "Multithreading",
+      "Concurrency",
+      "Systems Programming",
+      "Performance Optimization",
+      "Big Data",
+    ],
+    github: PROFILE, // PLACEHOLDER
     demo: "",
   },
   {
@@ -81,12 +151,28 @@ const projects = [
     date: "Jan – May 2025",
     category: "team",
     hook: "ML interface for clinicians to explore 2D/3D fMRI scans (Tech Lead).",
-    details: [
-      "Led the build of a TypeScript + Tailwind + Flask interface that cut scan analysis time for surgeons by 20%.",
-      "Designed a custom Graph Neural Network (PyTorch, BrainGNN, Nilearn) classifying Autism/ADHD at 66%, meeting industry benchmarks.",
+    tech: [
+      "TypeScript + Tailwind front end with a Flask backend serving model outputs.",
+      "Interactive 2D and 3D fMRI visualization for clinicians and surgeons.",
+      "Custom Graph Neural Network built with PyTorch, BrainGNN, and Nilearn.",
     ],
-    tags: ["TypeScript", "Flask", "PyTorch", "GNN"],
-    github: "",
+    results: [
+      "Cut fMRI scan-analysis time for surgeons by 20%.",
+      "Classified Autism and ADHD at 66% accuracy, meeting industry benchmarks.",
+      "Led the team and aligned milestones with hospital stakeholders.",
+    ],
+    tags: [
+      "TypeScript",
+      "Tailwind",
+      "Flask",
+      "Python",
+      "PyTorch",
+      "Graph Neural Networks",
+      "Machine Learning",
+      "Data Visualization",
+      "Full-Stack",
+    ],
+    github: PROFILE, // PLACEHOLDER
     demo: "",
   },
   {
@@ -96,12 +182,29 @@ const projects = [
     date: "Aug – Dec 2024",
     category: "team",
     hook: "Internal tool tagging Medicaid/CHIP policies to claims — saved 20+ hrs/week.",
-    details: [
-      "Built a Flask + PostgreSQL backend, containerized with Docker, plus OAuth 2.0 auth (Okta + Passport.js).",
-      "Shipped a 508-compliant React/ShadCN/Tailwind frontend and NLP for keyword extraction, policy comparison, and AI-driven summaries.",
+    tech: [
+      "Flask + PostgreSQL backend containerized with Docker for consistent deploys.",
+      "OAuth 2.0 auth via Okta and Passport.js middleware managing roles and sessions.",
+      "508-compliant React frontend (ShadCN, Tailwind) with auth and file upload.",
+      "NLP models for keyword extraction, policy comparison, and AI-driven summaries.",
     ],
-    tags: ["Flask", "PostgreSQL", "Docker", "OAuth", "NLP"],
-    github: "",
+    results: [
+      "Reduced manual policy analysis by 20+ hours per week for federal agents.",
+      "Improved accessibility and real-time decisions with state-specific policy updates.",
+    ],
+    tags: [
+      "React",
+      "Flask",
+      "PostgreSQL",
+      "Docker",
+      "OAuth 2.0",
+      "NLP",
+      "Tailwind",
+      "Full-Stack",
+      "Databases",
+      "Authentication",
+    ],
+    github: PROFILE, // PLACEHOLDER
     demo: "",
   },
   {
@@ -110,12 +213,24 @@ const projects = [
     date: "Aug – Sep 2024",
     category: "personal",
     hook: "Forecasts stock trends with C# and ML.NET.",
-    details: [
-      "Ridge Regression with SMA/EMA trend analysis over historical data.",
-      "Automated data retrieval from the Alpha Vantage API and trained models for real-time predictions.",
+    tech: [
+      "C# / .NET app using ML.NET with Ridge Regression to forecast prices.",
+      "SMA and EMA trend analysis with visualization of historical data.",
+      "Automated data retrieval from the Alpha Vantage API.",
     ],
-    tags: ["C#", ".NET", "ML.NET", "API"],
-    github: "",
+    results: [
+      "Generates real-time trend predictions from live market data.",
+    ],
+    tags: [
+      "C#",
+      ".NET",
+      "ML.NET",
+      "Machine Learning",
+      "REST API",
+      "Data Analysis",
+      "Time Series",
+    ],
+    github: "https://github.com/suades/Stock-Price-Prediction-and-Analysis-Tool",
     demo: "",
   },
   {
@@ -125,12 +240,16 @@ const projects = [
     date: "Jul – Aug 2024",
     category: "team",
     hook: "Best-overall CLI ranking affordable housing by finances + ZIP (top 3% admit).",
-    details: [
-      "Built a Node.js CLI that sorts affordable housing options on users' financial data and ZIP code.",
-      "Recognized by Capital One engineers for innovation; used Java for algorithmic challenges.",
+    tech: [
+      "Node.js command-line app ranking affordable housing on financial data and ZIP code.",
+      "Java for the program's algorithmic and data-structure challenges.",
     ],
-    tags: ["Node.js", "Java", "CLI"],
-    github: "",
+    results: [
+      "Named best overall project and recognized by Capital One engineers.",
+      "Selected among the top 3% of applicants (60 of 2,000+).",
+    ],
+    tags: ["Node.js", "Java", "CLI", "Algorithms", "Data Structures"],
+    github: PROFILE, // PLACEHOLDER
     demo: "",
   },
   {
@@ -139,11 +258,25 @@ const projects = [
     date: "Apr 2024",
     category: "personal",
     hook: "Bitcamp 2024 web app scoring home affordability (top-5, Capital One Track).",
-    details: [
-      "React front end with Firebase auth/storage and a Flask housing API estimating mortgage payments in under 500 ms.",
-      "Computes Affordability + Preference scores from market and spending data.",
+    tech: [
+      "React front end with Firebase authentication and cloud storage.",
+      "Flask housing API estimating mortgage payments in under 500 ms.",
+      "Affordability + Preference scoring from market and spending data.",
     ],
-    tags: ["React", "Firebase", "Flask", "REST"],
+    results: [
+      "Ranked top 5 in the Capital One Track at Bitcamp 2024.",
+      "Delivers fast, personalized property recommendations.",
+    ],
+    tags: [
+      "React",
+      "Firebase",
+      "Flask",
+      "Python",
+      "REST API",
+      "Full-Stack",
+      "Cloud Computing",
+      "Databases",
+    ],
     github: "https://github.com/Joshua152/Bitcamp2024",
     demo: "https://bitcamp-login.firebaseapp.com/",
   },
@@ -153,11 +286,24 @@ const projects = [
     date: "Mar 2024 – Present",
     category: "personal",
     hook: "The site you're on — designed and built from scratch.",
-    details: [
-      "React + Framer Motion single-page app with custom animations and a fully responsive layout.",
-      "Hosts images and résumé on AWS S3, cutting load times by 50%.",
+    tech: [
+      "React 18 + Framer Motion single-page app with custom animations.",
+      "Responsive Ember design system; Netlify Forms for contact.",
+      "Images and résumé served from AWS S3.",
     ],
-    tags: ["React", "Framer Motion", "AWS S3"],
+    results: [
+      "Cut load times by 50% via S3 content delivery.",
+    ],
+    tags: [
+      "React",
+      "Framer Motion",
+      "JavaScript",
+      "CSS",
+      "AWS S3",
+      "Netlify",
+      "Front-End",
+      "UI/UX",
+    ],
     github: "https://github.com/suades/SUAD-Portfolio",
     demo: "https://suad-portfolio.netlify.app/",
   },
@@ -167,11 +313,19 @@ const projects = [
     date: "TODO",
     category: "personal",
     hook: "Educational math web app — Best Educational Hack winner.",
-    details: [
-      "Full-stack HTML/CSS/JS learning resource with calculators and curated math tools.",
-      "EasyOCR feature reads handwritten and printed math equations.",
+    tech: [
+      "Full-stack HTML/CSS/JS learning platform with calculators and curated tools.",
+      "EasyOCR pipeline that reads handwritten and printed math equations.",
     ],
-    tags: ["HTML/CSS", "JavaScript", "EasyOCR"],
+    results: ["Won Best Educational Hack."],
+    tags: [
+      "HTML/CSS",
+      "JavaScript",
+      "Python",
+      "EasyOCR",
+      "Computer Vision",
+      "Full-Stack",
+    ],
     github: "https://github.com/Tabadia/sqrt",
     demo: "http://mysqrt.xyz/",
   },
@@ -181,11 +335,12 @@ const projects = [
     date: "TODO",
     category: "personal",
     hook: "Gamifies volunteering and connects volunteers with organizations (hackathon award).",
-    details: [
+    tech: [
       "Full-stack platform built with HTML/CSS/JS and Python Flask.",
-      "Matches volunteers to organizations with gamified engagement.",
+      "Matches volunteers to organizations with gamified engagement mechanics.",
     ],
-    tags: ["Python Flask", "HTML/CSS"],
+    results: ["Won a hackathon award."],
+    tags: ["Python Flask", "HTML/CSS", "JavaScript", "Full-Stack", "Databases"],
     github: "https://github.com/jianmin-chen/volunteerpedia",
     demo: "https://volunteerpedia.herokuapp.com/signin",
   },
@@ -195,11 +350,14 @@ const projects = [
     date: "Dec 2023 – Jan 2024",
     category: "personal",
     hook: "A C++ attendance system with secure admin/student logins.",
-    details: [
-      "Qt-designed GUI with role-based access and admin-only attendance views.",
-      "SQL-backed storage optimized for efficient record retrieval at scale.",
+    tech: [
+      "C++ application with a Qt-designed GUI and role-based access.",
+      "SQL-backed storage optimized for efficient record retrieval.",
     ],
-    tags: ["C++", "SQL", "Qt"],
+    results: [
+      "Secure, admin-only attendance management that scales to large student datasets.",
+    ],
+    tags: ["C++", "SQL", "Qt", "Databases", "OOP", "GUI"],
     github: "https://github.com/suades/Student-Attendance-Management-System",
     demo: "",
   },
@@ -210,11 +368,16 @@ const projects = [
     category: "personal",
     featured: true,
     hook: "Mental-health journaling app — 7,000+ users across 150 countries.",
-    details: [
-      "Java/Kotlin Android app with on-device privacy, biometric/passcode lock, text/audio entries, and a mood tracker with analytics.",
-      "~1,000 monthly active users and growing; multiple hackathon wins.",
+    tech: [
+      "Native Android app written in Java and Kotlin.",
+      "On-device privacy with biometric/passcode lock; text and audio entries.",
+      "Mood tracker with analytics, daily notifications, and local storage.",
     ],
-    tags: ["Java", "Kotlin", "Android"],
+    results: [
+      "7,000+ users across 150 countries; ~1,000 monthly active users and growing.",
+      "Won multiple hackathons.",
+    ],
+    tags: ["Java", "Kotlin", "Android", "Mobile", "UI/UX", "SQLite", "Security"],
     github: "https://github.com/suades/Venting-Diary",
     demo: "https://play.google.com/store/apps/details?id=com.suad.venttome",
     demoLabel: "Play Store",

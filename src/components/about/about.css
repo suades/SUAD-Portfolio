@@ -2,7 +2,13 @@
   display: grid;
   grid-template-columns: 1.4fr 1fr;
   gap: var(--sp-7);
-  align-items: start;
+  align-items: stretch;
+}
+
+.about-bio {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
 }
 
 .about-bio p {
@@ -18,47 +24,92 @@
   color: var(--text-muted) !important;
 }
 
-.about-stats {
-  display: flex;
-  gap: var(--sp-6);
-  margin-top: var(--sp-5);
-  flex-wrap: wrap;
-}
-.about-stat {
-  display: flex;
-  flex-direction: column;
-}
-.about-stat-value {
-  font-family: var(--font-head);
-  font-size: 2rem;
-  font-weight: 700;
-  line-height: 1;
-}
-.about-stat-label {
-  font-size: 0.85rem;
-  color: var(--text-muted);
-  margin-top: 4px;
-}
-
 .about-photo {
   display: flex;
   justify-content: center;
+  height: 100%;
 }
 .about-photo-frame {
   position: relative;
   border-radius: var(--radius-lg);
   padding: 4px;
   background: var(--accent-grad);
-  max-width: 320px;
+  max-width: 340px;
   width: 100%;
+  height: 100%;
+  min-height: 340px;
   box-shadow: var(--shadow-card);
+  overflow: hidden;
 }
 .about-photo-frame img {
   border-radius: calc(var(--radius-lg) - 4px);
   width: 100%;
-  height: auto;
+  height: 100%;
   object-fit: cover;
+  object-position: center 18%;
   display: block;
+}
+.about-photo-toggle {
+  position: absolute;
+  inset: 4px;
+  z-index: 2;
+  border: none;
+  background: transparent;
+  border-radius: calc(var(--radius-lg) - 4px);
+  cursor: pointer;
+}
+.about-photo-overlay {
+  position: absolute;
+  inset: 4px;
+  z-index: 3;
+  border-radius: calc(var(--radius-lg) - 4px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-4);
+  background: linear-gradient(to top, rgba(12, 10, 9, 0.94), rgba(12, 10, 9, 0.5));
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(10px);
+  transition: opacity 0.32s var(--ease-out), transform 0.32s var(--ease-out);
+}
+.about-photo-frame:hover .about-photo-overlay,
+.about-photo-frame:focus-within .about-photo-overlay,
+.about-photo-frame.is-revealed .about-photo-overlay {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(0);
+}
+.about-photo-overlay-label {
+  font-family: var(--font-head);
+  font-weight: 600;
+  font-size: 1.1rem;
+  color: var(--text);
+}
+.about-photo-socials {
+  display: flex;
+  gap: var(--sp-3);
+}
+.about-photo-social {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  border: 1px solid var(--border-strong);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+  font-size: 1.3rem;
+  transition: transform 0.2s var(--ease-out), color 0.2s ease, border-color 0.2s ease,
+    background 0.2s ease;
+}
+.about-photo-social:hover {
+  transform: translateY(-3px);
+  color: var(--accent-1);
+  border-color: var(--accent-1);
+  background: var(--accent-soft);
 }
 
 /* ---------- Skills ---------- */
@@ -117,8 +168,12 @@
   }
   .about-photo {
     order: -1;
+    height: auto;
   }
   .about-photo-frame {
-    max-width: 240px;
+    max-width: 280px;
+    height: auto;
+    min-height: 0;
+    aspect-ratio: 4 / 5;
   }
 }

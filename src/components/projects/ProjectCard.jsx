@@ -49,11 +49,22 @@ function ProjectCard({ project }) {
             exit={{ opacity: 0, height: 0 }}
             transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
           >
-            <ul>
-              {project.details.map((d, i) => (
-                <li key={i}>{d}</li>
-              ))}
-            </ul>
+            <div className="pcard-block">
+              <span className="pcard-block-label">Technologies</span>
+              <ul>
+                {project.tech.map((d, i) => (
+                  <li key={i}>{d}</li>
+                ))}
+              </ul>
+            </div>
+            <div className="pcard-block">
+              <span className="pcard-block-label pcard-block-label--results">Results</span>
+              <ul>
+                {project.results.map((d, i) => (
+                  <li key={i}>{d}</li>
+                ))}
+              </ul>
+            </div>
           </motion.div>
         )}
       </AnimatePresence>

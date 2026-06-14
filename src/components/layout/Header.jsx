@@ -9,7 +9,7 @@ const NAV = [
   { id: "about", label: "About" },
   { id: "projects", label: "Projects" },
   { id: "research", label: "Research" },
-  { id: "resume", label: "Résumé" },
+  { id: "resume", label: "Resume" },
   { id: "contact", label: "Contact" },
 ];
 const IDS = NAV.map((n) => n.id);

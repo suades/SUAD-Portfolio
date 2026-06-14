@@ -16,6 +16,7 @@ const item = {
 
 function Hero() {
   const reduce = useReducedMotion();
+
   const go = (id) => (e) => {
     e.preventDefault();
     document
@@ -39,17 +40,12 @@ function Hero() {
           <NameMorph />
         </motion.h1>
 
-        <motion.p className="hero-tagline" variants={item}>
-          Software engineer focused on the <strong>backend, systems, and scale</strong> —
-          building things that stay fast as they grow.
-        </motion.p>
-
         <motion.div className="hero-cta" variants={item}>
           <a href="#projects" onClick={go("projects")} className="btn btn--primary">
             View work <FiArrowRight />
           </a>
           <a href="#resume" onClick={go("resume")} className="btn btn--ghost">
-            Résumé
+            Resume
           </a>
         </motion.div>
 
@@ -70,13 +66,13 @@ function Hero() {
         </motion.ul>
       </motion.div>
 
-      <a href="#about" onClick={go("about")} className="hero-scroll" aria-label="Scroll to about">
-        <motion.span
-          animate={reduce ? {} : { y: [0, 8, 0] }}
-          transition={{ duration: 1.6, repeat: Infinity, ease: "easeInOut" }}
-        >
-          <FiArrowDown />
-        </motion.span>
+      <a
+        href="#about"
+        onClick={go("about")}
+        className="hero-scroll"
+        aria-label="Scroll to about"
+      >
+        <FiArrowDown />
       </a>
     </section>
   );

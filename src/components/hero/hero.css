@@ -23,7 +23,11 @@
   font-size: clamp(2.6rem, 9vw, 6rem);
   line-height: 1.02;
   letter-spacing: -0.03em;
-  min-height: 1.1em;
+  min-height: clamp(3.4rem, 13vw, 7.6rem);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
 }
 
 /* NameMorph internals */
@@ -35,7 +39,8 @@
   display: inline-flex;
   align-items: baseline;
   justify-content: center;
-  flex-wrap: wrap;
+  white-space: nowrap;
+  font-size: clamp(1.1rem, 4.3vw, 2.9rem);
 }
 .nm-char,
 .nm-suad {
@@ -47,7 +52,22 @@
   color: transparent;
 }
 .nm-suad {
-  letter-spacing: 0.01em;
+  letter-spacing: 0.02em;
+  font-size: clamp(2.8rem, 11vw, 6.8rem);
+}
+.nm-suad--in {
+  animation: suad-in 0.7s var(--ease-out) both;
+  transform-origin: center;
+}
+@keyframes suad-in {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
 }
 .nm-caret {
   display: inline-block;
@@ -63,16 +83,6 @@
   50% {
     opacity: 0;
   }
-}
-
-.hero-tagline {
-  max-width: 620px;
-  font-size: clamp(1rem, 2.4vw, 1.25rem);
-  color: var(--text-muted);
-}
-.hero-tagline strong {
-  color: var(--text);
-  font-weight: 600;
 }
 
 .hero-cta {
@@ -150,9 +160,37 @@
   color: var(--text-dim);
   font-size: 1.4rem;
   display: inline-flex;
+  opacity: 0;
+  animation: hero-scroll-in 0.6s var(--ease-out) 4.4s both;
 }
 .hero-scroll:hover {
   color: var(--accent-1);
+}
+@media (prefers-reduced-motion: reduce) {
+  .hero-scroll {
+    opacity: 1;
+    animation: none;
+  }
+}
+.hero-scroll svg {
+  animation: arrow-bounce 1.6s ease-in-out infinite;
+}
+@keyframes hero-scroll-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes arrow-bounce {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(7px);
+  }
 }
 
 @media (max-width: 640px) {
