@@ -295,6 +295,20 @@ if (want("timeline")) {
   if (!h1.includes(title.replace(" · ", " at "))) fail(`timeline: project page h1 "${h1}" != ${title}`);
   console.log("     timeline order, filters, hover, click ok");
   await ctx.close();
+  // the dot on the line works like its card: hover previews, click opens
+  {
+    const d = await open("index.html");
+    await settle(d.pg);
+    const dot = d.pg.locator("#tl .ev .dotm").nth(5), five = order.want[5];
+    await dot.scrollIntoViewIfNeeded(); await dot.hover(); await d.pg.waitForTimeout(400);
+    const one5 = await d.pg.evaluate((s) => SUAD.entries.find((x) => x.slug === s).oneLiner, five);
+    const dv = await d.pg.evaluate(() => ({ show: document.getElementById("pop").classList.contains("show"), text: document.getElementById("pop").innerText, hot: document.querySelectorAll("#tl .ev.hot").length, scale: getComputedStyle(document.querySelectorAll("#tl .ev .dotm")[5]).transform }));
+    if (!dv.show || !dv.text.includes(one5) || dv.hot !== 1 || dv.scale === "none") fail(`timeline: dot hover did not preview ${five} ${JSON.stringify({ ...dv, text: dv.text.slice(0, 40) })}`);
+    await d.pg.screenshot({ path: join(shots, "timeline-dot-hover-desktop.png") });
+    await Promise.all([d.pg.waitForURL(new RegExp("project\\.html\\?p=" + five)), dot.click()]);
+    console.log("     timeline dot hover + click ok");
+    await d.ctx.close();
+  }
   // touch: first tap previews inline, second tap opens
   const t = await open("index.html", { vp: { width: 375, height: 812 }, touch: true });
   await settle(t.pg);

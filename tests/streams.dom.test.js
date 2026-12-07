@@ -75,7 +75,10 @@ describe("streams canvas", () => {
     expect(Number(c.canvas.dataset.packets)).toBeGreaterThan(60);
     expect(Number(c.canvas.dataset.paths)).toBe(18);
     expect(calls.bezierCurveTo).toBeGreaterThan(0);
-    expect(calls.arc).toBeGreaterThan(0);
+    // Packets look like data: square bits, monospace labels, dashed bus lines
+    expect(calls.fillRect).toBeGreaterThan(0);
+    expect(calls.fillText).toBeGreaterThan(0);
+    expect(calls.setLineDash).toBeGreaterThan(0);
     c.stop();
   });
 
