@@ -1,6 +1,7 @@
 import { mulberry32, hashSeed } from "./rng.js";
 import { makePaths, pointAt, sideQuotas } from "./paths.js";
 import { progress, intensity, activePathCount, createFlow } from "./flow.js";
+import { makeDeco, pathLength } from "./glyphs.js";
 
 /**
  * Read target rectangles from the page.
@@ -63,6 +64,8 @@ export function start(opts = {}) {
   let flow = null;
   let colors = [];
   let alpha = 0.6;
+  let mono = "ui-monospace, Menlo, monospace";
+  const decoRng = mulberry32(hashSeed("deco"));
   let rafId = null;
   let last = null;
   let frame = 0;
@@ -79,6 +82,7 @@ export function start(opts = {}) {
     );
     const a = parseFloat(cs.getPropertyValue("--stream-alpha"));
     alpha = a || 0.6;
+    mono = cs.getPropertyValue("--font-mono").trim() || mono;
   }
 
   function build() {
@@ -89,13 +93,16 @@ export function start(opts = {}) {
     const count = w < 640 ? 11 : 18;
     currentTargets = readTargets(doc, win);
     paths = makePaths({ width: w, height: h, targets: currentTargets, count, rng: mulberry32(hashSeed(w + "x" + h)) });
+    for (const p of paths) p.len = pathLength(p);
     const q = sideQuotas(count);
     canvas.dataset.sides = `left:${q.left},right:${q.right},top:${q.top},bottom:${q.bottom}`;
     if (!flow) flow = createFlow({ paths, rng: mulberry32(hashSeed("flow")) });
     lastBuild = performance.now();
   }
 
-  function draw(I, withPackets) {
+  /* Packets are drawn as data on a bus: dashed trace lines, trains of square bits
+     (lit = 1, dim = 0), and now and then a hex pair or a short token in monospace. */
+  function draw(I, withPackets, now = 0) {
     if (!ctx) return;
     const dpr = Math.min(win.devicePixelRatio || 1, 2);
     const w = win.innerWidth, h = win.innerHeight;
@@ -103,56 +110,58 @@ export function start(opts = {}) {
     ctx.clearRect(0, 0, w, h);
 
     const n = activePathCount(I, paths.length);
-    ctx.lineCap = "round";
+    ctx.lineCap = "butt";
+    ctx.setLineDash([5, 7]);
+    ctx.lineDashOffset = -(now * 0.012) % 12;
     for (let i = 0; i < n; i++) {
       const p = paths[i];
       ctx.strokeStyle = colors[p.color] || colors[0];
-      ctx.lineWidth = p.width;
-      ctx.globalAlpha = alpha * (0.1 + 0.25 * I);
+      ctx.lineWidth = Math.max(0.8, p.width * 0.8);
+      ctx.globalAlpha = alpha * (0.14 + 0.32 * I);
       ctx.beginPath();
       ctx.moveTo(p.start.x, p.start.y);
       ctx.bezierCurveTo(p.c1.x, p.c1.y, p.c2.x, p.c2.y, p.end.x, p.end.y);
       ctx.stroke();
     }
+    ctx.setLineDash([]);
 
     if (withPackets && flow) {
+      ctx.font = `600 11px ${mono}`;
+      ctx.textBaseline = "middle";
       for (const pkt of flow.packets) {
         const path = paths[pkt.path];
         if (!path) continue;
-        // trail
-        ctx.strokeStyle = colors[path.color] || colors[0];
-        ctx.lineWidth = pkt.size;
-        ctx.globalAlpha = alpha * 0.5;
-        ctx.beginPath();
-        let started = false;
-        for (let k = 0; k <= 4; k++) {
-          const t = pkt.t - k * 0.02;
-          if (t < 0) continue;
+        if (!pkt.deco) pkt.deco = makeDeco(decoRng);
+        const color = colors[path.color] || colors[0];
+        // fade in off the edge, fade out into the letter so S.U.A.D stays clean
+        const fade = Math.min(1, pkt.t / 0.08, (1 - pkt.t) / 0.12);
+        const side = 2 + pkt.size;
+        const gap = (side + 2.5) / (path.len || 300);
+        const bits = pkt.deco.kind === "bits" ? pkt.deco.bits : [1, 0, 1];
+        ctx.fillStyle = color;
+        for (let k = 0; k < bits.length; k++) {
+          const t = pkt.t - k * gap;
+          if (t < 0) break;
           const pt = pointAt(path, t);
-          if (!started) { ctx.moveTo(pt.x, pt.y); started = true; }
-          else ctx.lineTo(pt.x, pt.y);
+          ctx.globalAlpha = Math.min(1, alpha * fade * (bits[k] ? 1.25 : 0.4));
+          ctx.fillRect(pt.x - side / 2, pt.y - side / 2, side, side);
         }
-        if (started) ctx.stroke();
-
-        // head
-        const pt = pointAt(path, pkt.t);
-        ctx.fillStyle = colors[path.color] || colors[0];
-        ctx.globalAlpha = alpha;
-        ctx.beginPath();
-        ctx.arc(pt.x, pt.y, pkt.size, 0, Math.PI * 2);
-        ctx.fill();
+        // phones keep only the rarer tokens as text, so the small screen stays readable
+        if (pkt.deco.kind === "token" || (pkt.deco.kind === "hex" && w >= 640)) {
+          const pt = pointAt(path, pkt.t);
+          ctx.globalAlpha = Math.min(1, alpha * fade * 1.15);
+          ctx.fillText(pkt.deco.text, pt.x + side + 3, pt.y - side - 4);
+        }
       }
     }
 
-    // pulses
+    // arrivals: a small square ping in the stream's colour
+    ctx.lineWidth = 1;
     for (const pulse of pulses) {
-      const r = 10 * pulse.age / 0.6;
-      ctx.strokeStyle = "#fff";
-      ctx.lineWidth = 1;
+      const r = 2 + 8 * pulse.age / 0.6;
+      ctx.strokeStyle = pulse.color || colors[0];
       ctx.globalAlpha = alpha * (1 - pulse.age / 0.6);
-      ctx.beginPath();
-      ctx.arc(pulse.x, pulse.y, r, 0, Math.PI * 2);
-      ctx.stroke();
+      ctx.strokeRect(pulse.x - r, pulse.y - r, r * 2, r * 2);
     }
 
     ctx.globalAlpha = 1;
@@ -201,7 +210,7 @@ export function start(opts = {}) {
       if (pkt.t + pkt.speed * clampedDt >= 1) {
         const path = paths[pkt.path];
         if (path) {
-          pulses.push({ x: path.end.x, y: path.end.y, age: 0 });
+          pulses.push({ x: path.end.x, y: path.end.y, age: 0, color: colors[path.color] || colors[0] });
         }
       }
     }
@@ -229,7 +238,7 @@ export function start(opts = {}) {
       }
     }
 
-    draw(I, true);
+    draw(I, true, now);
     canvas.dataset.state = "running";
     canvas.dataset.intensity = I.toFixed(3);
     canvas.dataset.packets = String(flow.packets.length);
