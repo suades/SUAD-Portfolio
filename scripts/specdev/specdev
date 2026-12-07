@@ -1,0 +1,960 @@
+#!/usr/bin/env python3
+"""specdev: run one spec task at a time through a local worker model, gate it on
+acceptance tests, and merge it as a single commit. Standard library only.
+
+Commands:
+  doctor                 check git, the worker CLI and LM Studio
+  run T001 [--detach]    implement a task in an isolated git worktree
+  wait T001              block until a detached run finishes (exit 3 = still running)
+  review T001            re-run checks and print a compact diff for the reviewer
+  merge T001             squash-merge the task branch into the base branch
+  status                 list tasks and their state
+  abort T001             throw away a task's worktree and branch
+"""
+import argparse
+import fnmatch
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+import urllib.request
+from datetime import datetime
+from pathlib import Path
+
+JUNK_DIRS = {"__pycache__", ".pytest_cache", "node_modules", ".mypy_cache", ".ruff_cache", ".venv", ".specdev"}
+DEFAULTS = {
+    "LMSTUDIO_URL": "http://localhost:1234",
+    "WORKER_MODEL": "",
+    "WORKER_CMD": "",
+    "WORKER_TOOLS": "Read,Edit,Write,Glob,Grep,Bash",
+    "LM_API_TOKEN": "lmstudio",
+    "LM_CONTEXT": "65536",
+    "WORKER_BARE": "1",
+    "MAX_ROUNDS": "3",
+    "MAX_TURNS": "40",
+    "ROUND_TIMEOUT_MIN": "30",
+    "STALL_MIN": "14",
+    "MAX_STALLS": "1",
+    "CONTEXT_MAX_CHARS": "60000",
+    "WORKER_EFFORT": "low",
+    "WORKER_MAX_OUTPUT_TOKENS": "8000",
+    "TEST_TIMEOUT_MIN": "20",
+    "CHECK_CMD": "",
+    "BASE_BRANCH": "",
+    "REVIEW_DIFF_LINES": "150",
+}
+
+
+class SpecdevError(Exception):
+    pass
+
+
+def die(msg):
+    raise SpecdevError(msg)
+
+
+def now_iso():
+    return datetime.now().isoformat(timespec="seconds")
+
+
+# ---------------------------------------------------------------- shell helpers
+def run(cmd, cwd=None, check=True, timeout=None, env=None):
+    try:
+        p = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout)
+    except FileNotFoundError:
+        die(f"command not found: {cmd[0]}")
+    if check and p.returncode != 0:
+        die(f"{' '.join(cmd)} failed:\n{(p.stdout + p.stderr).strip()[-800:]}")
+    return p
+
+
+def git(*args, cwd=None, check=True):
+    return run(["git", *args], cwd=cwd, check=check).stdout.strip()
+
+
+def run_shell(cmd, cwd, timeout_s, env=None):
+    """Run a shell command, return (exit code, combined output)."""
+    try:
+        p = subprocess.run(cmd, shell=True, cwd=cwd, capture_output=True, text=True, timeout=timeout_s, env=env)
+        return p.returncode, (p.stdout or "") + (p.stderr or "")
+    except subprocess.TimeoutExpired as e:
+        partial = (e.stdout or b"")
+        if isinstance(partial, bytes):
+            partial = partial.decode(errors="replace")
+        return 124, f"TIMEOUT after {timeout_s // 60} min\n{partial}"
+
+
+def tail(text, lines=60, chars=5000):
+    out = [ln[:300] for ln in text.strip().splitlines()[-lines:]]
+    joined = "\n".join(out)
+    return joined[-chars:]
+
+
+def repo_root():
+    p = run(["git", "rev-parse", "--git-common-dir"], check=False)
+    if p.returncode != 0:
+        die("not inside a git repository")
+    return Path(p.stdout.strip()).resolve().parent
+
+
+# ------------------------------------------------------------------ config/state
+def load_cfg(root, overrides=None):
+    cfg = dict(DEFAULTS)
+    f = root / "scripts/specdev/config.env"
+    if f.exists():
+        for line in f.read_text().splitlines():
+            line = line.strip()
+            m = re.match(r"^([A-Z_]+)=(.*)$", line)
+            if not m or line.startswith("#"):
+                continue
+            val = m.group(2).strip()
+            if val[:1] in ("'", '"'):
+                end = val.find(val[0], 1)
+                val = val[1:end] if end > 0 else val[1:]
+            else:
+                val = re.sub(r"\s+#.*$", "", val)
+            cfg[m.group(1)] = val
+    for k in DEFAULTS:
+        if k in os.environ:
+            cfg[k] = os.environ[k]
+    for k, v in (overrides or {}).items():
+        if v:
+            cfg[k] = v
+    return cfg
+
+
+def state_path(root, tid):
+    return root / ".specdev" / "status" / f"{tid}.json"
+
+
+def alive(pid):
+    if not pid:
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def read_state(root, tid):
+    p = state_path(root, tid)
+    st = json.loads(p.read_text()) if p.exists() else {}
+    if st.get("state") in ("running", "queued") and st.get("pid") and not alive(st["pid"]):
+        st["state"] = "crashed"
+        st["report"] = f"[{tid}] worker process died unexpectedly; see .specdev/logs/{tid}-run.log"
+    return st
+
+
+def write_state(root, tid, **kw):
+    p = state_path(root, tid)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    st = json.loads(p.read_text()) if p.exists() else {}
+    st.update(kw)
+    p.write_text(json.dumps(st, indent=2))
+    return st
+
+
+# ------------------------------------------------------------------------ tasks
+class Task:
+    def __init__(self, path):
+        text = path.read_text()
+        m = re.match(r"^---\n(.*?)\n---\n?(.*)$", text, re.S)
+        if not m:
+            die(f"{path.name}: missing --- front matter ---")
+        meta = {}
+        for line in m.group(1).splitlines():
+            k, _, v = line.partition(":")
+            if k.strip():
+                meta[k.strip()] = v.strip()
+        self.path = path
+        self.body = m.group(2).strip()
+        self.id = meta.get("id") or path.name.split("-")[0].split(".")[0]
+        self.title = meta.get("title", self.id)
+        self.test = meta.get("test", "")
+        self.depends = _items(meta.get("depends", ""))
+        self.scope = _items(meta.get("scope", ""))
+        self.protected = _items(meta.get("protected", ""))
+        self.context = _items(meta.get("context", ""))          # extra files (path or path#Heading) to inline for the worker
+        self.timeout_min = int(meta["timeout_min"]) if meta.get("timeout_min", "").isdigit() else 0
+        self.review = meta.get("review", "")                    # what the reviewer must check (shown at review time)
+        if not self.test:
+            die(f"{path.name}: needs a `test:` line (the acceptance command)")
+
+
+def _items(s):
+    s = s.strip().strip("[]")
+    return [x.strip() for x in s.split(",") if x.strip()]
+
+
+def task_files(root):
+    return sorted((root / "specs" / "tasks").glob("T*.md"))
+
+
+def load_task(root, tid):
+    for p in task_files(root):
+        if p.name == f"{tid}.md" or p.name.startswith(f"{tid}-"):
+            return Task(p)
+    die(f"no task file for {tid} in specs/tasks/")
+
+
+# --------------------------------------------------------------- change tracking
+def is_junk(f):
+    parts = f.split("/")
+    return any(p in JUNK_DIRS for p in parts[:-1]) or parts[-1] == ".DS_Store" or f.endswith(".pyc")
+
+
+def matches(f, pats):
+    for p in pats:
+        if p.endswith("/"):
+            if f.startswith(p):
+                return True
+        elif f == p or fnmatch.fnmatch(f, p):
+            return True
+    return False
+
+
+def changed_files(wt):
+    tracked = git("diff", "--name-only", "HEAD", cwd=wt).splitlines()
+    untracked = git("ls-files", "--others", "--exclude-standard", cwd=wt).splitlines()
+    return sorted(f for f in set(tracked + untracked) if f and not is_junk(f))
+
+
+def restore(wt, ref, f):
+    exists = run(["git", "cat-file", "-e", f"{ref}:{f}"], cwd=wt, check=False).returncode == 0
+    if exists:
+        git("checkout", ref, "--", f, cwd=wt)
+    else:
+        (Path(wt) / f).unlink(missing_ok=True)
+
+
+def enforce(wt, t, head0):
+    """Undo edits to protected files and files outside scope. Returns (kept, protected, outside)."""
+    changed = changed_files(wt)
+    prot = [f for f in changed if matches(f, t.protected)]
+    out = [f for f in changed if t.scope and f not in prot and not matches(f, t.scope)]
+    for f in prot + out:
+        restore(wt, head0, f)
+    kept = [f for f in changed if f not in prot and f not in out]
+    return kept, prot, out
+
+
+# ----------------------------------------------------------------------- worker
+def lm_models(url):
+    try:
+        with urllib.request.urlopen(url.rstrip("/") + "/v1/models", timeout=5) as r:
+            return [m["id"] for m in json.load(r).get("data", [])]
+    except Exception:
+        return None
+
+
+CODE_EXT = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".py", ".sql", ".json")
+IMPORT_RE = re.compile(r"""(?:\bfrom\s+|\bimport\s+|\brequire\(\s*|\bimport\(\s*)['"](\.{1,2}/[^'"\n]+)['"]""")
+PATH_REF_RE = re.compile(r"""(?<![\w@])((?:\.{1,2}/)+[\w./-]+|(?:[\w-]+/)+[\w.-]+\.(?:ts|tsx|js|py|sql|json|md))""")
+
+
+def _section(text, heading):
+    """The markdown section whose heading contains `heading` (fenced code is not scanned for headings)."""
+    out, level, fence = [], None, False
+    for line in text.splitlines():
+        if line.lstrip().startswith("```"):
+            fence = not fence
+        m = None if fence else re.match(r"^(#+)\s+(.*)$", line)
+        if level is None:
+            if m and heading.lower() in m.group(2).lower():
+                level = len(m.group(1))
+                out.append(line)
+        else:
+            if m and len(m.group(1)) <= level:
+                break
+            out.append(line)
+    return "\n".join(out) if out else None
+
+
+def _digest(rel, text, cap):
+    if len(text) <= cap:
+        return text
+    if rel.endswith(".json"):
+        return text[:1500] + f"\n...[json file of {len(text)} chars; only the start is shown]"
+    keep = [ln for ln in text.splitlines() if re.match(r"\s*(export\b|def |class |interface |type )", ln)]
+    return "\n".join(keep[:120]) + f"\n...[signatures only; the file is {len(text)} chars]"
+
+
+def _resolve(wt, base_dir, ref):
+    root = Path(wt).resolve()
+    p = (Path(base_dir) / ref).resolve() if ref.startswith(".") else (root / ref).resolve()
+    try:
+        p.relative_to(root)
+    except ValueError:
+        return None
+    for cand in [p] + [Path(str(p) + e) for e in CODE_EXT] + [p / ("index" + e) for e in (".ts", ".tsx", ".js")]:
+        if cand.is_file():
+            return cand
+    return None
+
+
+def build_context(wt, t, cfg):
+    """Inline the files a worker would otherwise read one turn at a time. Returns (markdown, [labels])."""
+    wt = Path(wt)
+    budget = int(cfg["CONTEXT_MAX_CHARS"])
+    items, seen = [], set()
+    used = [0]
+
+    def add(rel, text, why, cap):
+        if text is None or rel in seen or matches(rel, t.scope):
+            return
+        text = _digest(rel, text, cap)
+        room = budget - used[0]
+        if len(text) > room:
+            if room < 1500:
+                return
+            text = text[:room] + "\n...[cut: context budget reached]"
+        seen.add(rel)
+        used[0] += len(text)
+        items.append((rel, why, text))
+
+    def read(rel):
+        p = wt / rel
+        return p.read_text(errors="replace") if p.is_file() else None
+
+    # 1. the acceptance tests: the real specification
+    for rel in t.protected:
+        add(rel, read(rel), "acceptance test, read-only", 24000)
+    # 2. project overview
+    add("specs/PROJECT.md", read("specs/PROJECT.md"), "project overview", 9000)
+    # 3. files and sections the task asks for
+    for ref in t.context:
+        path, _, heading = ref.partition("#")
+        text = read(path.strip())
+        if text is not None and heading:
+            text = _section(text, heading.strip())
+        add(path.strip() + (f"#{heading.strip()}" if heading else ""), text, "named by the task", 14000)
+    # 4. files the task text points at, and what the tests import
+    base = (wt / t.scope[0]).parent if t.scope else wt
+    refs = [m.group(1).rstrip(".,)") for m in PATH_REF_RE.finditer(t.body)]
+    for ref in refs:
+        p = _resolve(wt, base, ref)
+        if p:
+            add(str(p.relative_to(wt.resolve())), p.read_text(errors="replace"), "referenced by the task", 10000)
+    for rel in t.protected:
+        tp = wt / rel
+        if tp.is_file():
+            for m in IMPORT_RE.finditer(tp.read_text(errors="replace")):
+                p = _resolve(wt, tp.parent, m.group(1))
+                if p and not is_junk(str(p.relative_to(wt.resolve()))):
+                    add(str(p.relative_to(wt.resolve())), p.read_text(errors="replace"), "imported by the test", 7000)
+    # 5. what already exists in scope (a retry or a feedback rerun starts from it)
+    for rel in t.scope:
+        if not rel.endswith("/") and "*" not in rel and (wt / rel).is_file():
+            seen.discard(rel)
+            text = read(rel)
+            items.append((rel, "current content of a file you may edit", text[:20000]))
+    if not items:
+        return "", []
+    parts = ["# Context already loaded (do not read these files again)"]
+    for rel, why, text in items:
+        parts.append(f"## {rel}  ({why})\n~~~~~\n{text}\n~~~~~")
+    return "\n\n".join(parts), [rel for rel, _, _ in items]
+
+
+def build_prompt(wt, t, cfg, rnd, rounds, failure, feedback):
+    scope = ", ".join(t.scope) if t.scope else "any file the task needs"
+    prot = ", ".join(t.protected) if t.protected else "none"
+    ctx, _ = build_context(wt, t, cfg)
+    parts = [
+        "You are implementing ONE task in this git repository. Stay inside the current directory.",
+        f"# Task {t.id}: {t.title}\n\n{t.body}",
+    ]
+    if ctx:
+        parts.append(ctx)
+    parts.append(
+        "# How to work\n"
+        "1. Everything you need is loaded above. Do not explore the repo or re-read those files; open a file only if the task names it and it is not above.\n"
+        "2. Write the complete implementation in your first or second tool call (one Write per file), then run the acceptance command. Run only that command: other test files may fail because their code is not written yet, which is expected, so do not run the whole suite or investigate those failures.\n"
+        "3. The acceptance test is the specification. When it fails, read the failure, fix the code, run it again.\n"
+        "4. Think briefly. Do not list every edge case before writing: write the code, then check it against the test and the task's Edge cases section.\n"
+        "5. If the test contradicts the task text, or can only pass by hard-coding, do not contort the code: stop and end your final message with one line\n"
+        "   TEST_CONFLICT: <test name> - <why>\n"
+        "6. Installed packages live in a parent folder of this directory, not here. Imports, `npx vitest` and `npx tsc` find them automatically, so do not look for node_modules, run npm install, or leave this directory.")
+    parts.append(
+        "# Rules\n"
+        f"- Done means this command exits 0: `{t.test}`\n"
+        f"- Only create or edit files matching: {scope}\n"
+        f"- Never edit these (they are the acceptance tests): {prot}\n"
+        "- Do not run git commit, git checkout, git reset or any command that changes history.\n"
+        "- Keep the change minimal and match the existing code style. No unrelated refactors.\n"
+        "- Handle bad input and missing data explicitly; do not swallow errors silently.\n"
+        "- Finish with at most 5 lines: what you changed, and anything you are unsure about.")
+    if feedback:
+        parts.append(f"# Reviewer feedback (fix this)\n{feedback.strip()}")
+    if failure:
+        parts.append(f"# Attempt {rnd - 1} failed. Fix these problems (round {rnd} of {rounds})\n{failure}")
+    elif ctx and not feedback:
+        # Measured: first attempts often sat 8+ minutes reading and planning, while the retry with this exact instruction wrote the file at once.
+        parts.append("# First action\nWrite the implementation now with the Write tool, one call per file, using the context loaded above. "
+                     "Do not list directories or read other files first. Then run the acceptance command and refine.")
+    return "\n\n".join(parts)
+
+
+def run_worker(root, cfg, wt, prompt, tid, rnd, timeout_min=0):
+    """Run one worker round. Returns dict(note, code, stalled, conflict, out). Stops the worker when it exceeds the
+    round timeout, or when it has written nothing at all after STALL_MIN minutes (a runaway-thinking stall)."""
+    pdir = root / ".specdev" / "prompts"
+    ldir = root / ".specdev" / "logs"
+    pdir.mkdir(parents=True, exist_ok=True)
+    ldir.mkdir(parents=True, exist_ok=True)
+    pf = pdir / f"{tid}-r{rnd}.md"
+    pf.write_text(prompt)
+    env = os.environ.copy()
+    env.update(SPECDEV_PROMPT_FILE=str(pf), SPECDEV_MODEL=cfg["WORKER_MODEL"], SPECDEV_URL=cfg["LMSTUDIO_URL"])
+    timeout = (timeout_min or int(cfg["ROUND_TIMEOUT_MIN"])) * 60
+    stall_s = int(cfg["STALL_MIN"]) * 60
+    if cfg["WORKER_CMD"]:
+        cmd, use_shell = cfg["WORKER_CMD"], True
+    else:
+        # These variables exist only in the worker subprocess env; nothing is written to any profile or settings file.
+        env.pop("ANTHROPIC_AUTH_TOKEN", None)
+        env.update(
+            ANTHROPIC_BASE_URL=cfg["LMSTUDIO_URL"],
+            ANTHROPIC_API_KEY=cfg["LM_API_TOKEN"],  # --bare reads only ANTHROPIC_API_KEY
+            ANTHROPIC_DEFAULT_HAIKU_MODEL=cfg["WORKER_MODEL"],  # background/small-model calls stay local
+            CLAUDE_CODE_SUBAGENT_MODEL=cfg["WORKER_MODEL"],
+            CLAUDE_CODE_ATTRIBUTION_HEADER="0",
+            CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1",
+            CLAUDE_CODE_MAX_CONTEXT_TOKENS=cfg["LM_CONTEXT"],  # real window, so compaction triggers correctly
+        )
+        if cfg["WORKER_EFFORT"]:
+            env["CLAUDE_CODE_EFFORT_LEVEL"] = cfg["WORKER_EFFORT"]  # local reasoning models think far too long at the default
+        if cfg["WORKER_MAX_OUTPUT_TOKENS"]:
+            env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = cfg["WORKER_MAX_OUTPUT_TOKENS"]  # bounds one runaway generation
+        cmd = ["claude", "-p", prompt, "--model", cfg["WORKER_MODEL"], "--permission-mode", "acceptEdits"]
+        if cfg["WORKER_BARE"] != "0":
+            # Skips the user's hooks, plugins, skills, MCP, memory and CLAUDE.md: a bare run starts in seconds, not minutes.
+            cmd.append("--bare")
+            claude_md = Path(wt) / "CLAUDE.md"
+            if claude_md.exists():
+                cmd += ["--append-system-prompt-file", str(claude_md)]
+        if cfg["MAX_TURNS"] not in ("", "0"):
+            cmd += ["--max-turns", cfg["MAX_TURNS"]]
+        cmd += ["--allowedTools", *[x.strip() for x in cfg["WORKER_TOOLS"].split(",") if x.strip()]]
+        use_shell = False
+    # Output goes straight to the log file so a long round can be followed with: tail -f .specdev/logs/T001-r1.log
+    logf = ldir / f"{tid}-r{rnd}.log"
+    stalled = False
+    try:
+        with open(logf, "w") as lf:
+            proc = subprocess.Popen(cmd, cwd=wt, env=env, shell=use_shell, stdout=lf, stderr=subprocess.STDOUT,
+                                    stdin=subprocess.DEVNULL, start_new_session=True)
+            t0, wrote = time.time(), False
+            while True:
+                try:
+                    code = proc.wait(timeout=15)
+                    break
+                except subprocess.TimeoutExpired:
+                    pass
+                elapsed = time.time() - t0
+                if not wrote and changed_files(wt):
+                    wrote = True
+                reason = None
+                if elapsed > timeout:
+                    reason, code = f"worker timed out after {timeout // 60} min", 124
+                elif stall_s and not wrote and elapsed > stall_s:
+                    reason, code, stalled = f"worker wrote no code in {stall_s // 60} min; stopped", 125, True
+                if reason:
+                    for sig in (signal.SIGTERM, signal.SIGKILL):
+                        try:
+                            os.killpg(proc.pid, sig)
+                        except ProcessLookupError:
+                            break
+                        try:
+                            proc.wait(timeout=5)
+                            break
+                        except subprocess.TimeoutExpired:
+                            continue
+                    lf.write(f"\n{reason}\n")
+                    break
+    except FileNotFoundError:
+        raise SpecdevError("`claude` CLI not found on PATH (or set WORKER_CMD in scripts/specdev/config.env)")
+    out = logf.read_text(errors="replace")
+    with open(logf, "a") as lf:
+        lf.write(f"\n--- exit {code} ---\n")
+    note = [ln.strip()[:200] for ln in out.strip().splitlines() if ln.strip() and not ln.startswith("[claude-code:") and not ln.startswith("--- exit")][-5:]
+    m = re.search(r"\bTEST_CONFLICT:\s*(\S.*)$", out, re.M)
+    return {"note": "\n".join(note), "code": code, "stalled": stalled, "conflict": m.group(1).strip() if m else "", "out": out}
+
+
+def count_turns(wt, since):
+    """Best effort: assistant tool calls Claude Code logged for this worktree since `since` (epoch seconds)."""
+    try:
+        d = Path.home() / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(wt))
+        stamp = datetime.utcfromtimestamp(since).isoformat()
+        n = 0
+        for f in d.glob("*.jsonl"):
+            for line in f.read_text(errors="replace").splitlines():
+                if '"type":"assistant"' not in line.replace(" ", ""):
+                    continue
+                r = json.loads(line)
+                if r.get("timestamp", "") >= stamp and any(b.get("type") == "tool_use" for b in r.get("message", {}).get("content", []) if isinstance(b, dict)):
+                    n += 1
+        return n
+    except Exception:
+        return None
+
+
+def record_metric(root, cfg, t, wt, rnd, secs, outcome, kept, prompt_chars, started):
+    try:
+        rec = {"ts": now_iso(), "task": t.id, "round": rnd, "model": cfg["WORKER_MODEL"], "seconds": secs, "outcome": outcome,
+               "files": len(kept), "prompt_chars": prompt_chars, "effort": cfg["WORKER_EFFORT"], "turns": count_turns(wt, started)}
+        with open(root / ".specdev" / "metrics.jsonl", "a") as f:
+            f.write(json.dumps(rec) + "\n")
+    except OSError:
+        pass
+
+
+# --------------------------------------------------------------------- commands
+def ensure_worktree(root, t, cfg):
+    wt = root / ".specdev" / "worktrees" / t.id
+    if wt.exists():
+        st = read_state(root, t.id)
+        if not st.get("base_sha"):
+            die(f"{wt} exists but has no state; run: specdev abort {t.id}")
+        return wt, st["base_sha"], st["base_branch"]
+    base_branch = cfg["BASE_BRANCH"] or git("rev-parse", "--abbrev-ref", "HEAD", cwd=root)
+    if base_branch == "HEAD":
+        die("detached HEAD; check out a branch first")
+    base_sha = git("rev-parse", base_branch, cwd=root)
+    for f in t.protected:
+        if run(["git", "cat-file", "-e", f"{base_sha}:{f}"], cwd=root, check=False).returncode != 0:
+            die(f"protected file {f} is not committed on {base_branch}. Commit the acceptance tests first.")
+    branch = f"task/{t.id}"
+    if run(["git", "rev-parse", "--verify", "-q", f"refs/heads/{branch}"], cwd=root, check=False).returncode == 0:
+        die(f"branch {branch} already exists; run: specdev abort {t.id}")
+    wt.parent.mkdir(parents=True, exist_ok=True)
+    git("worktree", "add", "-q", "-b", branch, str(wt), base_sha, cwd=root)
+    return wt, base_sha, base_branch
+
+
+def cmd_run(a):
+    root = repo_root()
+    cfg = load_cfg(root, {"WORKER_MODEL": a.model})
+    t = load_task(root, a.id)
+    for d in t.depends:
+        if read_state(root, d).get("state") != "merged":
+            die(f"{t.id} depends on {d}, which is not merged yet")
+    st = read_state(root, t.id)
+    if st.get("state") in ("running", "queued") and st.get("pid") not in (None, os.getpid()):
+        die(f"{t.id} is already {st['state']} (pid {st.get('pid')})")
+    if st.get("state") == "merged":
+        die(f"{t.id} is already merged")
+    if not cfg["WORKER_CMD"]:
+        if not cfg["WORKER_MODEL"]:
+            die("WORKER_MODEL is empty. Set it in scripts/specdev/config.env (see `specdev doctor`).")
+        models = lm_models(cfg["LMSTUDIO_URL"])
+        if models is None:
+            die(f"LM Studio server not reachable at {cfg['LMSTUDIO_URL']}. Start it: lms server start --port 1234")
+    feedback = a.feedback or (Path(a.feedback_file).read_text() if a.feedback_file else "")
+
+    if a.detach:
+        write_state(root, t.id, state="queued", pid=None, report="")
+        (root / ".specdev" / "logs").mkdir(parents=True, exist_ok=True)
+        args = [sys.executable, os.path.abspath(__file__), "run", t.id]
+        if a.model:
+            args += ["--model", a.model]
+        if feedback:
+            args += ["--feedback", feedback]
+        log = open(root / ".specdev" / "logs" / f"{t.id}-run.log", "w")
+        child = subprocess.Popen(args, cwd=root, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        if read_state(root, t.id).get("state") == "queued":
+            write_state(root, t.id, pid=child.pid)
+        print(f"[{t.id}] started in background (pid {child.pid}). Next: specdev wait {t.id}")
+        return 0
+
+    wt, base_sha, base_branch = ensure_worktree(root, t, cfg)
+    rounds = int(cfg["MAX_ROUNDS"])
+    t0 = time.time()
+    write_state(root, t.id, state="running", pid=os.getpid(), rounds=0, base_sha=base_sha, base_branch=base_branch,
+                branch=f"task/{t.id}", model=cfg["WORKER_MODEL"] or "(WORKER_CMD)", title=t.title,
+                started=now_iso(), report="")
+    lines = []
+
+    def say(msg):
+        line = f"[{t.id}] {msg}"
+        print(line, flush=True)
+        lines.append(line)
+
+    try:
+        failure, note, passed, commit = "", "", False, ""
+        rnd, stalls, max_stalls = 0, 0, int(cfg["MAX_STALLS"])
+        while rnd < rounds:
+            rnd += 1
+            write_state(root, t.id, rounds=rnd)
+            head0 = git("rev-parse", "HEAD", cwd=wt)
+            prompt = build_prompt(wt, t, cfg, rnd, rounds, failure, feedback)
+            ts = time.time()
+            w = run_worker(root, cfg, wt, prompt, t.id, rnd, t.timeout_min)
+            note, wcode = w["note"], w["code"]
+            wsecs = int(time.time() - ts)
+            git("reset", "-q", head0, cwd=wt)
+            kept, prot, out = enforce(wt, t, head0)
+
+            def metric(outcome, kept=kept, rnd=rnd, wsecs=wsecs, ts=ts, prompt=prompt):
+                record_metric(root, cfg, t, wt, rnd, wsecs, outcome, kept, len(prompt), ts)
+
+            if w["conflict"]:
+                say(f"round {rnd}/{rounds}: worker {wsecs}s -> TEST_CONFLICT: {w['conflict']}")
+                say("stopped: the worker says the test contradicts the task. Fix the test or the task text, then rerun.")
+                metric("conflict")
+                write_state(root, t.id, state="blocked", pid=None, finished=now_iso(), report="\n".join(lines))
+                return 4
+            if w["stalled"] and stalls < max_stalls:
+                stalls += 1
+                rnd -= 1  # a stall is not a failed attempt
+                failure = ("Your previous attempt wrote no code and was stopped after "
+                           f"{cfg['STALL_MIN']} minutes of thinking. Do not analyse at length. Everything you need is loaded above: "
+                           "write the implementation now, run the acceptance command, then refine.")
+                say(f"worker {wsecs}s -> wrote no code, stopped (stall {stalls}/{max_stalls}); retrying with a nudge")
+                metric("stall")
+                continue
+            problems = []
+            if prot:
+                problems.append("You edited protected acceptance files; they were restored: " + ", ".join(prot))
+            if out:
+                problems.append("You changed files outside the allowed scope; reverted: " + ", ".join(out))
+            if wcode != 0:
+                problems.append(f"The worker exited with code {wcode}.")
+            if not kept:
+                failure = "\n".join(problems + ["No allowed files were changed. Implement the task."])
+                say(f"round {rnd}/{rounds}: worker {wsecs}s -> no changes")
+                metric("timeout" if wcode == 124 else "no_changes")
+                continue
+            rc, tout = run_shell(t.test, wt, int(cfg["TEST_TIMEOUT_MIN"]) * 60)
+            crc, cout = 0, ""
+            if rc == 0 and cfg["CHECK_CMD"]:
+                crc, cout = run_shell(cfg["CHECK_CMD"], wt, int(cfg["TEST_TIMEOUT_MIN"]) * 60,
+                                      env={**os.environ, "SPECDEV_CHANGED": " ".join(kept)})
+            flag = " (reverted: " + ", ".join(prot + out) + ")" if (prot or out) else ""
+            say(f"round {rnd}/{rounds}: worker {wsecs}s -> tests {'PASS' if rc == 0 else 'FAIL'}"
+                + (f", checks {'PASS' if crc == 0 else 'FAIL'}" if cfg["CHECK_CMD"] and rc == 0 else "") + flag)
+            if rc == 0 and crc == 0:
+                metric("pass")
+                files = changed_files(wt)
+                git("add", "--", *files, cwd=wt)
+                ident = [] if run(["git", "config", "user.name"], cwd=wt, check=False).stdout.strip() else \
+                    ["-c", "user.name=specdev-worker", "-c", "user.email=specdev@localhost"]
+                git(*ident, "commit", "-q", "-m", f"{t.id}: {t.title}",
+                    "-m", f"Worker: {cfg['WORKER_MODEL'] or 'custom'}. Acceptance: {t.test}", cwd=wt)
+                commit = git("rev-parse", "--short", "HEAD", cwd=wt)
+                passed = True
+                break
+            metric("fail" if rc != 0 else "check_fail")
+            failure = "\n".join(problems + [
+                f"Acceptance command `{t.test}` failed:\n{tail(tout)}" if rc != 0
+                else f"Check command `{cfg['CHECK_CMD']}` failed:\n{tail(cout)}"])
+        mins = int((time.time() - t0) // 60)
+        secs = int(time.time() - t0)
+        dur = f"{mins}m" if mins else f"{secs}s"
+        if passed:
+            say(f"PASSED in {dur}, commit {commit} on task/{t.id}")
+            if note:
+                say("worker notes: " + note.replace("\n", " | ")[:400])
+            say(f"next: scripts/specdev/specdev review {t.id}")
+            write_state(root, t.id, state="passed", pid=None, commit=commit, finished=now_iso(),
+                        report="\n".join(lines))
+            return 0
+        say(f"FAILED after {rounds} rounds ({dur}). Last failure:")
+        lines.append(tail(failure, 25, 2500))
+        print(tail(failure, 25, 2500))
+        prior = git("rev-parse", "HEAD", cwd=wt) != base_sha
+        if prior:
+            # A feedback rerun failed: drop the half-done attempt and keep the last accepted commit mergeable.
+            git("reset", "-q", "--hard", "HEAD", cwd=wt)
+            git("clean", "-fdq", cwd=wt)
+            say(f"branch left unchanged at the last passing commit {git('rev-parse', '--short', 'HEAD', cwd=wt)}; "
+                f"you can still merge it, or rerun with different feedback")
+            write_state(root, t.id, state="passed", pid=None, finished=now_iso(), report="\n".join(lines))
+        else:
+            say(f"worktree kept at .specdev/worktrees/{t.id} (rerun with --feedback, or: specdev abort {t.id})")
+            write_state(root, t.id, state="failed", pid=None, finished=now_iso(), report="\n".join(lines))
+        return 2
+    except SpecdevError as e:
+        write_state(root, t.id, state="error", pid=None, report=f"[{t.id}] error: {e}")
+        raise
+
+
+def cmd_wait(a):
+    root = repo_root()
+    deadline = time.time() + a.timeout
+    while True:
+        st = read_state(root, a.id)
+        if not st:
+            die(f"no state for {a.id}")
+        if st.get("state") not in ("running", "queued"):
+            print(st.get("report") or f"[{a.id}] {st.get('state')}")
+            return {"passed": 0, "failed": 2, "blocked": 4}.get(st.get("state"), 1)
+        if time.time() > deadline:
+            print(f"[{a.id}] RUNNING: round {st.get('rounds', 0)}, started {st.get('started', '?')}")
+            return 3
+        time.sleep(5)
+
+
+def review_hints(added):
+    """Cheap smells in the added lines that tests rarely catch."""
+    text = "\n".join(added)
+    checks = [
+        (r"catch\s*(\([^)]*\))?\s*\{\s*(//[^\n]*)?\s*\}", "empty catch block (error swallowed)"),
+        (r"except[^:\n]*:\s*\n?\s*pass\b", "except: pass (error swallowed)"),
+        (r"\bas any\b|@ts-ignore|@ts-expect-error|eslint-disable", "type or lint escape hatch"),
+        (r"\.(only|skip)\(|\bxit\(|\bxdescribe\(", "skipped or focused test"),
+        (r"\bTODO\b|\bFIXME\b", "TODO left in code"),
+        (r"\bconsole\.log\(|\bprint\(", "debug output"),
+    ]
+    return [msg for pat, msg in checks if re.search(pat, text)]
+
+
+def cmd_review(a):
+    root = repo_root()
+    cfg = load_cfg(root)
+    t = load_task(root, a.id)
+    st = read_state(root, t.id)
+    wt = root / ".specdev" / "worktrees" / t.id
+    if st.get("state") != "passed" or not wt.exists():
+        die(f"{t.id} is '{st.get('state', 'unknown')}'; review needs a passed task")
+    base = st["base_sha"]
+    changed = [f for f in git("diff", "--name-only", base, "HEAD", cwd=wt).splitlines() if f]
+    bad = [f for f in changed if matches(f, t.protected) or (t.scope and not matches(f, t.scope))]
+    rc, tout = run_shell(t.test, wt, int(cfg["TEST_TIMEOUT_MIN"]) * 60)
+    crc = 0
+    if cfg["CHECK_CMD"]:
+        crc, _ = run_shell(cfg["CHECK_CMD"], wt, int(cfg["TEST_TIMEOUT_MIN"]) * 60,
+                           env={**os.environ, "SPECDEV_CHANGED": " ".join(changed)})
+    print(f"[{t.id}] {t.title} | model {st.get('model')} | {st.get('rounds')} round(s)")
+    print(f"files: {', '.join(changed)}")
+    print(git("diff", "--shortstat", base, "HEAD", cwd=wt))
+    print(f"scope: {'OK' if not bad else 'VIOLATION ' + ', '.join(bad)}")
+    print(f"acceptance (fresh run): {'PASS' if rc == 0 else 'FAIL'}"
+          + (f" | checks: {'PASS' if crc == 0 else 'FAIL'}" if cfg["CHECK_CMD"] else ""))
+    if rc != 0:
+        print(tail(tout, 20))
+    limit = None if a.full else int(a.lines or cfg["REVIEW_DIFF_LINES"])
+    diff = git("diff", "-U2", base, "HEAD", cwd=wt).splitlines()
+    shown = diff if limit is None else diff[:limit]
+    added = [ln[1:] for ln in diff if ln.startswith("+") and not ln.startswith("+++")]
+    hints = review_hints(added)
+    if t.review:
+        print(f"review focus: {t.review}")
+    if hints:
+        print("hints: " + "; ".join(hints))
+    print("--- diff ---")
+    print("\n".join(shown))
+    if limit is not None and len(diff) > limit:
+        print(f"... {len(diff) - limit} more lines (use --full)")
+    print(f"approve: scripts/specdev/specdev merge {t.id}   reject: scripts/specdev/specdev run {t.id} --feedback \"...\"")
+    return 0
+
+
+def cmd_merge(a):
+    root = repo_root()
+    cfg = load_cfg(root)
+    t = load_task(root, a.id)
+    st = read_state(root, t.id)
+    if st.get("state") != "passed":
+        die(f"{t.id} is '{st.get('state', 'unknown')}'; only passed tasks can be merged")
+    cur = git("rev-parse", "--abbrev-ref", "HEAD", cwd=root)
+    if cur != st["base_branch"]:
+        die(f"you are on {cur}; check out {st['base_branch']} first")
+    if git("status", "--porcelain", "--untracked-files=no", cwd=root):
+        die("main working tree has uncommitted changes; commit or stash them first")
+    branch = st["branch"]
+    p = run(["git", "merge", "--squash", branch], cwd=root, check=False)
+    if p.returncode != 0:
+        run(["git", "reset", "--merge"], cwd=root, check=False)
+        die(f"merge conflict squashing {branch}. Rebase or rerun the task on the new base.\n{(p.stdout + p.stderr)[-400:]}")
+    if not git("diff", "--cached", "--name-only", cwd=root):
+        die("nothing to merge (branch has no changes vs base)")
+    ident = [] if run(["git", "config", "user.name"], cwd=root, check=False).stdout.strip() else \
+        ["-c", "user.name=specdev-worker", "-c", "user.email=specdev@localhost"]
+    git(*ident, "commit", "-q", "-m", f"{t.id}: {t.title}", "-m", f"Acceptance: {t.test}", cwd=root)
+    sha = git("rev-parse", "--short", "HEAD", cwd=root)
+    rc, tout = run_shell(t.test, root, int(cfg["TEST_TIMEOUT_MIN"]) * 60)
+    wt = root / ".specdev" / "worktrees" / t.id
+    run(["git", "worktree", "remove", "--force", str(wt)], cwd=root, check=False)
+    run(["git", "branch", "-D", branch], cwd=root, check=False)
+    write_state(root, t.id, state="merged", merged_commit=sha, finished=now_iso())
+    print(f"[{t.id}] merged as {sha} on {cur}")
+    print(f"[{t.id}] acceptance on merged tree: {'PASS' if rc == 0 else 'FAIL'}")
+    if rc != 0:
+        print(tail(tout, 20))
+        print("The merged tree fails this task's tests (probably an interaction with other merged tasks). Fix before continuing.")
+        return 2
+    return 0
+
+
+def cmd_status(a):
+    root = repo_root()
+    files = task_files(root)
+    if not files:
+        print("no tasks in specs/tasks/")
+        return 0
+    print(f"{'id':6} {'state':9} {'rounds':6} {'depends':14} title")
+    for p in files:
+        try:
+            t = Task(p)
+        except SpecdevError as e:
+            print(f"{p.name}: {e}")
+            continue
+        st = read_state(root, t.id)
+        print(f"{t.id:6} {st.get('state', 'todo'):9} {str(st.get('rounds', '-')):6} {','.join(t.depends) or '-':14} {t.title}")
+    return 0
+
+
+def cmd_abort(a):
+    root = repo_root()
+    wt = root / ".specdev" / "worktrees" / a.id
+    run(["git", "worktree", "remove", "--force", str(wt)], cwd=root, check=False)
+    run(["git", "worktree", "prune"], cwd=root, check=False)
+    run(["git", "branch", "-D", f"task/{a.id}"], cwd=root, check=False)
+    sp = state_path(root, a.id)
+    if sp.exists():
+        sp.unlink()
+    print(f"[{a.id}] aborted: worktree, branch and state removed")
+    return 0
+
+
+def cmd_lint(a):
+    """Gate-2 check of task files before any worker runs: front matter, tracked files, red tests, size, context."""
+    root = repo_root()
+    cfg = load_cfg(root)
+    ids = a.ids or [p.name.split("-")[0] for p in task_files(root)]
+    errors = warns = 0
+
+    def out(level, tid, msg):
+        nonlocal errors, warns
+        errors += level == "ERROR"
+        warns += level == "warn"
+        print(f"{level:5} {tid}: {msg}")
+
+    tracked = set(git("ls-files", cwd=root).splitlines())
+    for tid in ids:
+        try:
+            t = load_task(root, tid)
+        except SpecdevError as e:
+            out("ERROR", tid, str(e))
+            continue
+        if not t.scope:
+            out("ERROR", tid, "no scope: line (the worker needs to know which files it may write)")
+        if not t.protected:
+            out("ERROR", tid, "no protected: line (the acceptance tests must be committed and read-only)")
+        for f in t.protected + [c.partition("#")[0].strip() for c in t.context]:
+            if f not in tracked:
+                out("ERROR", tid, f"{f} is not tracked by git (ignored or uncommitted); a worktree would not have it")
+        for d in t.depends:
+            if not any(p.name.startswith(d + "-") for p in task_files(root)):
+                out("ERROR", tid, f"depends on {d}, which has no task file")
+        if not re.search(r"^##\s+Edge cases", t.body, re.M | re.I):
+            out("warn", tid, "no '## Edge cases' section (list bad input, missing data and security cases the reviewer will check)")
+        acc = re.search(r"^##\s+Acceptance\s*\n(.*?)(?=^##\s|\Z)", t.body, re.M | re.S | re.I)
+        bullets = len(re.findall(r"^\s*-\s", acc.group(1), re.M)) if acc else 0
+        # user-visible or exact text: double-quoted strings, and backticked spans with a space that do not look like code
+        exact = (len(re.findall(r'"[^"\n]{3,}"', acc.group(1))) + len([m for m in re.findall(r"`([^`\n]{3,})`", acc.group(1)) if " " in m and not re.search(r"[(){}<>=/]", m)])) if acc else 0
+        if bullets > 8:
+            out("warn", tid, f"{bullets} acceptance bullets: consider splitting (long tasks stall)")
+        if exact > 8:
+            out("warn", tid, f"{exact} exact strings in Acceptance: put them in a table in the task or split the task")
+        ctx, labels = build_context(root, t, cfg)
+        if len(ctx) > int(cfg["CONTEXT_MAX_CHARS"]) * 0.95:
+            out("warn", tid, f"context pack is {len(ctx)} chars, at the budget; trim context: or split")
+        # the acceptance test must fail now, and for the right reason (missing code), not a syntax error
+        rc, tout = run_shell(t.test, root, 120)
+        if rc == 0:
+            out("warn", tid, "acceptance test already passes at HEAD (nothing to do, or the test is vacuous)")
+        elif re.search(r"SyntaxError|Unexpected token|Failed to parse|ParseError|Transform failed", tout):
+            out("ERROR", tid, "acceptance test fails with a syntax/parse error, not a missing implementation:\n" + tail(tout, 6))
+        if a.verbose:
+            print(f"      {tid}: context {len(ctx)} chars from {len(labels)} files; {bullets} bullets")
+    print(f"{len(ids)} task(s): {errors} error(s), {warns} warning(s)")
+    return 1 if errors else 0
+
+
+def cmd_doctor(a):
+    ok = True
+
+    def check(label, good, detail=""):
+        nonlocal ok
+        ok = ok and good
+        print(f"{'OK  ' if good else 'FAIL'} {label}{(': ' + detail) if detail else ''}")
+
+    try:
+        root = repo_root()
+        check("git repository", True, str(root))
+    except SpecdevError as e:
+        check("git repository", False, str(e))
+        return 1
+    has_commit = run(["git", "rev-parse", "HEAD"], cwd=root, check=False).returncode == 0
+    check("repo has at least one commit", has_commit, "" if has_commit else "make an initial commit")
+    cfg = load_cfg(root)
+    check("config file", (root / "scripts/specdev/config.env").exists(), "scripts/specdev/config.env")
+    if cfg["WORKER_CMD"]:
+        check("WORKER_CMD set", True, cfg["WORKER_CMD"][:80])
+    else:
+        found = run(["which", "claude"], check=False).stdout.strip()
+        check("claude CLI on PATH", bool(found), found or "install Claude Code, or set WORKER_CMD")
+        models = lm_models(cfg["LMSTUDIO_URL"])
+        check(f"LM Studio server at {cfg['LMSTUDIO_URL']}", models is not None,
+              "" if models is not None else "start it: lms server start --port 1234")
+        check("WORKER_MODEL set", bool(cfg["WORKER_MODEL"]), cfg["WORKER_MODEL"] or "edit config.env")
+        if models is not None and cfg["WORKER_MODEL"]:
+            check("model known to LM Studio", cfg["WORKER_MODEL"] in models,
+                  "" if cfg["WORKER_MODEL"] in models else "available: " + ", ".join(models[:12]))
+    gi = (root / ".gitignore").read_text() if (root / ".gitignore").exists() else ""
+    check(".specdev/ is gitignored", ".specdev/" in gi.splitlines())
+    check("task files", bool(task_files(root)), f"{len(task_files(root))} in specs/tasks/")
+    print("ready" if ok else "fix the FAIL lines above, then rerun")
+    return 0 if ok else 1
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="specdev", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("doctor").set_defaults(func=cmd_doctor)
+    p = sub.add_parser("run")
+    p.add_argument("id")
+    p.add_argument("--detach", action="store_true", help="start in the background and return")
+    p.add_argument("--model", default="", help="override WORKER_MODEL for this run")
+    p.add_argument("--feedback", default="", help="reviewer feedback for the worker")
+    p.add_argument("--feedback-file", default="")
+    p.set_defaults(func=cmd_run)
+    p = sub.add_parser("wait")
+    p.add_argument("id")
+    p.add_argument("--timeout", type=int, default=90, help="seconds to block (use 570 with a 10 min tool timeout)")
+    p.set_defaults(func=cmd_wait)
+    p = sub.add_parser("review")
+    p.add_argument("id")
+    p.add_argument("--full", action="store_true")
+    p.add_argument("--lines", default="")
+    p.set_defaults(func=cmd_review)
+    p = sub.add_parser("merge")
+    p.add_argument("id")
+    p.set_defaults(func=cmd_merge)
+    sub.add_parser("status").set_defaults(func=cmd_status)
+    p = sub.add_parser("lint", help="check task files and tests before running workers")
+    p.add_argument("ids", nargs="*")
+    p.add_argument("-v", "--verbose", action="store_true")
+    p.set_defaults(func=cmd_lint)
+    p = sub.add_parser("abort")
+    p.add_argument("id")
+    p.set_defaults(func=cmd_abort)
+    a = ap.parse_args()
+    try:
+        sys.exit(a.func(a) or 0)
+    except SpecdevError as e:
+        print(f"error: {e}", file=sys.stderr)
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
