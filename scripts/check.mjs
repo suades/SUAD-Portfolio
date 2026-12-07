@@ -1,18 +1,39 @@
-// Mockup checks: node design/mockups/check.mjs [--only pages|intro|theme|timeline|content|legible]
+// Site checks against the built site: node scripts/check.mjs [--only pages,intro,theme,glass,timeline,content,buttons,legible,streams,beacon,perf] [--no-build]
+// Builds into .check-dist with VITE_TRACK_LOCAL=1, serves it on a local port and records beacon posts to /api/view.
 import { chromium } from "@playwright/test";
-import { mkdirSync, existsSync, readdirSync } from "node:fs";
+import { mkdirSync, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { dirname, join, extname, normalize } from "node:path";
+import { fileURLToPath } from "node:url";
+import { execSync } from "node:child_process";
+import http from "node:http";
 
-const here = dirname(fileURLToPath(import.meta.url));
-const shots = join(here, "shots");
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const out = join(root, ".check-dist");
+const shots = join(root, "design", "mockups", "shots");
 mkdirSync(shots, { recursive: true });
-const only = process.argv.includes("--only") ? process.argv[process.argv.indexOf("--only") + 1] : null;
-const want = (k) => !only || only === k;
+const only = process.argv.includes("--only") ? process.argv[process.argv.indexOf("--only") + 1].split(",") : null;
+const want = (k) => !only || only.includes(k);
 const failures = [];
 const fail = (m) => { failures.push(m); console.log("FAIL " + m); };
-const url = (p) => { const [f, q = ""] = p.split("?"); return pathToFileURL(join(here, f)).href + (q ? "?" + q : ""); };
+
+if (!process.argv.includes("--no-build")) execSync("npx vite build --outDir .check-dist --emptyOutDir --logLevel error", { cwd: root, stdio: "inherit", env: { ...process.env, VITE_TRACK_LOCAL: "1" } });
+const types = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".jpg": "image/jpeg", ".png": "image/png", ".pdf": "application/pdf", ".svg": "image/svg+xml", ".json": "application/json" };
+const beacons = [];
+const server = http.createServer((req, res) => {
+  const u = new URL(req.url, "http://x");
+  if (u.pathname === "/api/view") {
+    if (req.method !== "POST") { res.writeHead(404).end(); return; }
+    let body = ""; req.on("data", (c) => { body += c; }); req.on("end", () => { try { beacons.push(JSON.parse(body)); } catch { beacons.push({ bad: body }); } res.writeHead(204).end(); });
+    return;
+  }
+  let f = normalize(join(out, decodeURIComponent(u.pathname === "/" ? "/index.html" : u.pathname)));
+  if (!f.startsWith(out) || !existsSync(f) || statSync(f).isDirectory()) { res.writeHead(404).end("not found"); return; }
+  res.writeHead(200, { "content-type": types[extname(f)] || "application/octet-stream" }).end(readFileSync(f));
+});
+await new Promise((r) => server.listen(0, "127.0.0.1", r));
+const base = `http://127.0.0.1:${server.address().port}/`;
+const url = (p) => base + p;
 
 async function launch() {
   if (process.env.CHROME_PATH) return chromium.launch({ executablePath: process.env.CHROME_PATH });
@@ -142,7 +163,7 @@ if (want("intro")) {
       const op = (id) => getComputedStyle(document.getElementById(id)).opacity;
       const dock = document.getElementById("dock");
       return { visible, lede: op("lede"), dock: op("dock"), nav: op("nav"), heroText: document.querySelector(".hero").innerText,
-        resume: !!dock.querySelector('a[href="#resume"]'), links: dock.querySelectorAll('a[href^="https://"]').length, fits: name.getBoundingClientRect().right <= innerWidth };
+        resume: !!dock.querySelector('a[data-ev="resume"][href="resume.pdf"]'), links: dock.querySelectorAll('a[href^="https://"]').length, fits: name.getBoundingClientRect().right <= innerWidth };
     });
     if (st.visible !== "S.U.A.D") fail(`${label}: ends on "${st.visible}"`);
     if (st.lede !== "1" || st.dock !== "1" || st.nav !== "1") fail(`${label}: one-liner/dock/nav not shown (${st.lede}/${st.dock}/${st.nav})`);
@@ -254,8 +275,8 @@ if (want("timeline")) {
   got = await visible(); exp = await expect(() => SUAD.entries.filter((x) => x.areas.includes("backend")).map((x) => x.slug));
   if (got.sort().join() !== exp.sort().join()) fail(`timeline: area filter shows ${got}`);
   await pg.click("#clear");
-  await pg.selectOption("#skill", "Docker");
-  got = await visible(); exp = await expect(() => SUAD.entries.filter((x) => x.skills.includes("Docker")).map((x) => x.slug));
+  await pg.selectOption("#skill", "Docker / Kubernetes");
+  got = await visible(); exp = await expect(() => SUAD.entries.filter((x) => x.skills.includes("Docker") || x.skills.includes("Kubernetes")).map((x) => x.slug));
   if (!got.length || got.sort().join() !== exp.sort().join()) fail(`timeline: skill filter shows ${got}`);
   await pg.click("#clear");
   if ((await visible()).length !== order.want.length) fail("timeline: clear did not restore every entry");
@@ -327,6 +348,128 @@ if (want("content")) {
   console.log(`     content ok for ${slugs.length} entries`);
 }
 
+if (want("streams")) {
+  const stat = (pg) => pg.evaluate(() => { const c = document.getElementById("streams"); if (!c) return null; const cs = getComputedStyle(c); return { ...c.dataset, z: cs.zIndex, pos: cs.position, pe: cs.pointerEvents, first: document.body.firstElementChild === c }; });
+  for (const scheme of ["light", "dark"]) for (const vp of [{ width: 1440, height: 900, tag: "desktop" }, { width: 375, height: 812, tag: "phone" }]) {
+    const label = `streams ${scheme} ${vp.tag}`;
+    const { ctx, pg, errors } = await open("index.html", { vp, scheme });
+    await pg.waitForFunction(() => window.__introDone > 0, null, { timeout: 8000 }).catch(() => {});
+    await pg.evaluate(() => { document.documentElement.style.scrollBehavior = "auto"; });
+    await pg.waitForTimeout(2500);
+    const s0 = await stat(pg);
+    if (!s0) { fail(`${label}: no #streams canvas`); await ctx.close(); continue; }
+    if (s0.pos !== "fixed" || s0.z !== "-1" || s0.pe !== "none" || !s0.first) fail(`${label}: canvas not fixed behind the page ${JSON.stringify(s0)}`);
+    const sides = Object.fromEntries((s0.sides || "").split(",").map((kv) => kv.split(":")).map(([k, v]) => [k, +v]));
+    if (!(sides.left > 0) || sides.left === sides.right) fail(`${label}: paths not asymmetric (${s0.sides})`);
+    if (s0.state !== "running") fail(`${label}: state ${s0.state}`);
+    const counts = [Number(s0.packets)];
+    await pg.screenshot({ path: join(shots, `streams-${vp.tag}-${scheme}-000.png`) });
+    for (const pct of [25, 50, 75, 100]) {
+      await pg.evaluate((q) => scrollTo(0, (document.documentElement.scrollHeight - innerHeight) * q / 100), pct);
+      await pg.waitForTimeout(3000);
+      const st = await stat(pg);
+      counts.push(Number(st.packets));
+      await pg.screenshot({ path: join(shots, `streams-${vp.tag}-${scheme}-${String(pct).padStart(3, "0")}.png`) });
+    }
+    if (counts[0] > 6) fail(`${label}: ${counts[0]} packets at the top (want a trickle)`);
+    for (let i = 1; i < counts.length; i++) if (!(counts[i] > counts[i - 1])) fail(`${label}: packets did not grow at step ${i}: ${counts.join(" → ")}`);
+    if (counts[4] < 40) fail(`${label}: only ${counts[4]} packets at the bottom`);
+    await pg.evaluate(() => { Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true }); document.dispatchEvent(new Event("visibilitychange")); });
+    if ((await stat(pg)).state !== "paused") fail(`${label}: did not pause when hidden`);
+    if (errors.length) fail(`${label}: console errors ${errors.join(" | ").slice(0, 200)}`);
+    console.log(`     ${label}: sides ${s0.sides}; packets ${counts.join(" → ")}`);
+    await ctx.close();
+  }
+  const r = await open("index.html", { vp: { width: 1440, height: 900 }, reduce: true });
+  await r.pg.waitForTimeout(800);
+  await r.pg.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+  await r.pg.waitForTimeout(600);
+  const rs = await stat(r.pg);
+  if (!rs || rs.state !== "static" || rs.packets !== "0") fail(`streams reduced motion: ${JSON.stringify(rs)}`);
+  await r.ctx.close();
+  const pj = await open("project.html?p=amazon-sde", { vp: { width: 1440, height: 900 }, scheme: "dark" });
+  await pj.pg.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+  await pj.pg.waitForTimeout(3000);
+  const ps = await stat(pj.pg);
+  if (!ps || !(Number(ps.packets) > 0)) fail(`streams project page: ${JSON.stringify(ps)}`);
+  await pj.pg.screenshot({ path: join(shots, "streams-project-dark.png") });
+  if (pj.errors.length) fail(`streams project page: console errors ${pj.errors.join(" | ").slice(0, 200)}`);
+  await pj.ctx.close();
+}
+
+if (want("beacon")) {
+  beacons.length = 0;
+  const { ctx, pg, errors } = await open("index.html?r=Nvidia", { vp: { width: 1440, height: 900 } });
+  await pg.waitForFunction(() => window.__introDone > 0, null, { timeout: 8000 }).catch(() => {});
+  await pg.waitForTimeout(300);
+  const types = () => beacons.map((b) => b.type);
+  const view = beacons.find((b) => b.type === "view");
+  if (!view) fail("beacon: no view on load");
+  else {
+    if (view.tag !== "nvidia") fail(`beacon: tag ${view.tag}`);
+    if (!/^s_[a-z0-9]{12}$/.test(view.sid) || !/^v_[a-z0-9]{12}$/.test(view.vid)) fail(`beacon: bad ids ${view.sid} ${view.vid}`);
+    const keys = Object.keys(view).join(",");
+    if (keys !== "type,sid,vid,path,slug,ref,href,ms,lang,tz,sw,sh,tag") fail(`beacon: keys ${keys}`);
+  }
+  const [dl] = await Promise.all([pg.waitForEvent("download", { timeout: 5000 }).catch(() => null), pg.click("#dock a[data-ev='resume']")]);
+  if (!dl) fail("beacon: résumé button did not download");
+  await pg.waitForTimeout(300);
+  if (!types().includes("resume")) fail(`beacon: no resume event (${types()})`);
+  await pg.evaluate(() => { document.documentElement.style.scrollBehavior = "auto"; document.getElementById("work").scrollIntoView(); });
+  await pg.waitForTimeout(800);
+  await Promise.all([pg.waitForURL(/project\.html/), pg.locator("#tl .ev-link").first().click()]);
+  await pg.waitForTimeout(500);
+  const proj = beacons.find((b) => b.type === "project"), pview = beacons.filter((b) => b.type === "view")[1];
+  if (!proj || proj.slug !== "venting-diary") fail(`beacon: project click ${JSON.stringify(proj)}`);
+  if (!pview || pview.slug !== "venting-diary" || pview.path !== "/project.html" || pview.sid !== view?.sid || pview.tag !== "nvidia") fail(`beacon: project page view ${JSON.stringify(pview)}`);
+  await pg.waitForTimeout(400);
+  await pg.evaluate(() => { Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true }); document.dispatchEvent(new Event("visibilitychange")); });
+  await pg.waitForTimeout(400);
+  const leave = beacons.find((b) => b.type === "leave");
+  if (!leave || !(leave.ms > 0)) fail(`beacon: leave ${JSON.stringify(leave)}`);
+  if (errors.length) fail(`beacon: console errors ${errors.join(" | ").slice(0, 200)}`);
+  console.log(`     beacon events: ${types().join(", ")}`);
+  await ctx.close();
+  beacons.length = 0;
+  const g = await browser.newContext();
+  await g.addInitScript(() => Object.defineProperty(navigator, "globalPrivacyControl", { value: true }));
+  const gp = await g.newPage();
+  await gp.goto(url("index.html"), { waitUntil: "load" });
+  await gp.waitForTimeout(1500);
+  if (beacons.length) fail(`beacon: sent ${beacons.length} event(s) under Global Privacy Control`);
+  await g.close();
+}
+
+if (want("perf")) {
+  let bytes = 0;
+  const walk = (d) => { for (const f of readdirSync(d)) { const p = join(d, f); if (statSync(p).isDirectory()) walk(p); else if (f.endsWith(".js")) bytes += statSync(p).size; } };
+  walk(out);
+  const inline = readFileSync(join(out, "index.html"), "utf8").match(/<script>[\s\S]*?<\/script>/g)?.join("").length ?? 0;
+  const kb = (bytes + inline) / 1024;
+  if (kb > 120) fail(`perf: ${kb.toFixed(1)} KB of JS shipped (max 120)`);
+  for (const vp of [{ width: 1440, height: 900 }, { width: 375, height: 812 }]) {
+    const { ctx, pg } = await open("index.html", { vp });
+    await pg.waitForFunction(() => window.__introDone > 0, null, { timeout: 8000 }).catch(() => {});
+    await pg.waitForTimeout(800);
+    const longs = await pg.evaluate(async () => {
+      const seen = [];
+      const po = new PerformanceObserver((l) => l.getEntries().forEach((e) => seen.push(Math.round(e.duration))));
+      po.observe({ type: "longtask" });
+      document.documentElement.style.scrollBehavior = "auto";
+      const H = document.documentElement.scrollHeight - innerHeight;
+      for (let i = 0; i <= 40; i++) { scrollTo(0, H * i / 40); await new Promise((r) => setTimeout(r, 100)); }
+      await new Promise((r) => setTimeout(r, 1500));
+      po.disconnect();
+      return seen;
+    });
+    const worst = Math.max(0, ...longs);
+    if (worst > 50) fail(`perf ${vp.width}px: long task ${worst} ms while scrolling (${longs.join(", ")})`);
+    console.log(`     perf ${vp.width}px: ${longs.length} long tasks, worst ${worst} ms; JS ${kb.toFixed(1)} KB`);
+    await ctx.close();
+  }
+}
+
 await browser.close();
+server.close();
 if (failures.length) { console.log(`\n${failures.length} check(s) failed`); process.exit(1); }
 console.log("\nall checks passed");
