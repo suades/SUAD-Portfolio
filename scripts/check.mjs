@@ -1,4 +1,4 @@
-// Site checks against the built site: node scripts/check.mjs [--only pages,intro,theme,glass,timeline,content,buttons,legible,streams,beacon,perf] [--no-build]
+// Site checks against the built site: node scripts/check.mjs [--only pages,intro,theme,glass,timeline,content,buttons,legible,streams,beacon,perf,resume] [--no-build]
 // Builds into .check-dist with VITE_TRACK_LOCAL=1, serves it on a local port and records beacon posts to /api/view.
 import { chromium } from "@playwright/test";
 import { mkdirSync, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -321,6 +321,33 @@ if (want("timeline")) {
   await t.ctx.close();
 }
 
+if (want("resume")) {
+  // the served PDF: one page, no local paths or TeX metadata
+  const pdf = Buffer.from(await (await fetch(url("resume.pdf"))).arrayBuffer());
+  const latin = pdf.toString("latin1");
+  if (pdf.length < 50000) fail(`resume: resume.pdf is only ${pdf.length} bytes`);
+  if (/\/Users\/|[A-Z]:\\|PTEX\.|MiKTeX|\/CreationDate|\.tex\b/.test(latin)) fail("resume: resume.pdf carries local paths or TeX metadata");
+  for (const vp of [{ width: 1440, height: 900, tag: "desktop" }, { width: 375, height: 812, tag: "phone" }]) for (const scheme of ["light", "dark"]) {
+    const label = `resume ${vp.tag} ${scheme}`;
+    const { ctx, pg, errors } = await open("index.html", { vp, scheme });
+    await settle(pg);
+    await pg.locator("#cvPage").scrollIntoViewIfNeeded();
+    await pg.waitForFunction(() => { const i = document.querySelector("#cvPage img"); return i.complete && i.naturalWidth > 0; }, null, { timeout: 8000 }).catch(() => {});
+    const st = await pg.evaluate(() => { const f = document.getElementById("cvPage"), i = f.querySelector("img"), r = f.getBoundingClientRect(); return { ok: i.complete && i.naturalWidth > 0, w: Math.round(r.width), h: Math.round(r.height), alt: i.alt.length, src: i.currentSrc.split("/").pop(), over: document.documentElement.scrollWidth > innerWidth }; });
+    if (!st.ok || st.alt < 40) fail(`${label}: preview image missing ${JSON.stringify(st)}`);
+    if (vp.tag === "desktop" && (st.w < 640 || st.w > 690 || st.h < 400 || st.h > 460)) fail(`${label}: preview is ${st.w}x${st.h}, want ~680x440`);
+    if (st.over) fail(`${label}: horizontal scroll`);
+    await pg.locator("#cvPage").screenshot({ path: join(shots, `resume-${vp.tag}-${scheme}.png`) });
+    await pg.click("#cvMore"); await pg.waitForTimeout(700);
+    const full = await pg.evaluate(() => ({ h: Math.round(document.getElementById("cvPage").getBoundingClientRect().height), img: Math.round(document.querySelector("#cvPage img").getBoundingClientRect().height), exp: document.getElementById("cvMore").getAttribute("aria-expanded") }));
+    if (full.exp !== "true" || Math.abs(full.h - full.img) > 2) fail(`${label}: "Show the whole page" did not reveal the page ${JSON.stringify(full)}`);
+    if (vp.tag === "desktop" && scheme === "light") await pg.locator("#resume .panel").screenshot({ path: join(shots, "resume-desktop-full.png") });
+    if (errors.length) fail(`${label}: console errors ${errors.join(" | ").slice(0, 200)}`);
+    console.log(`     ${label}: ${st.w}x${st.h} (${st.src}), expands to ${full.h}px`);
+    await ctx.close();
+  }
+}
+
 if (want("buttons")) {
   for (const p of ["index.html", "project.html?p=venting-diary", "project.html?p=amazon-sde"]) for (const vp of [{ width: 1440, height: 900 }, { width: 375, height: 812 }]) {
     const { ctx, pg } = await open(p, { vp });
@@ -376,22 +403,23 @@ if (want("streams")) {
     const sides = Object.fromEntries((s0.sides || "").split(",").map((kv) => kv.split(":")).map(([k, v]) => [k, +v]));
     if (!(sides.left > 0) || sides.left === sides.right) fail(`${label}: paths not asymmetric (${s0.sides})`);
     if (s0.state !== "running") fail(`${label}: state ${s0.state}`);
-    const counts = [Number(s0.packets)];
+    const counts = [Number(s0.packets)], cover = [Number(s0.coverage || 0)];
     await pg.screenshot({ path: join(shots, `streams-${vp.tag}-${scheme}-000.png`) });
     for (const pct of [25, 50, 75, 100]) {
       await pg.evaluate((q) => scrollTo(0, (document.documentElement.scrollHeight - innerHeight) * q / 100), pct);
       await pg.waitForTimeout(3000);
       const st = await stat(pg);
-      counts.push(Number(st.packets));
+      counts.push(Number(st.packets)); cover.push(Number(st.coverage));
       await pg.screenshot({ path: join(shots, `streams-${vp.tag}-${scheme}-${String(pct).padStart(3, "0")}.png`) });
     }
-    if (counts[0] > 6) fail(`${label}: ${counts[0]} packets at the top (want a trickle)`);
+    if (counts[0] !== 0) fail(`${label}: ${counts[0]} packets before scrolling (want none on the first screen)`);
     for (let i = 1; i < counts.length; i++) if (!(counts[i] > counts[i - 1])) fail(`${label}: packets did not grow at step ${i}: ${counts.join(" → ")}`);
     if (counts[4] < 40) fail(`${label}: only ${counts[4]} packets at the bottom`);
+    if (!(cover[4] >= 0.6)) fail(`${label}: bit coverage at the contact section ${cover[4]} (want an almost continuous flow, >= 0.6)`);
     await pg.evaluate(() => { Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true }); document.dispatchEvent(new Event("visibilitychange")); });
     if ((await stat(pg)).state !== "paused") fail(`${label}: did not pause when hidden`);
     if (errors.length) fail(`${label}: console errors ${errors.join(" | ").slice(0, 200)}`);
-    console.log(`     ${label}: sides ${s0.sides}; packets ${counts.join(" → ")}`);
+    console.log(`     ${label}: sides ${s0.sides}; packets ${counts.join(" → ")}; coverage ${cover.join(" → ")}`);
     await ctx.close();
   }
   const r = await open("index.html", { vp: { width: 1440, height: 900 }, reduce: true });

@@ -115,12 +115,16 @@ main > .sec, main > section { position: relative; z-index: 1; }
 .cloud button sup { font-size: 12px; color: var(--label-2); margin-left: 4px; }
 
 /* Résumé + contact */
-.resume { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 32px; align-items: center; }
-.page-thumb { margin: 0; aspect-ratio: 8.5 / 11; max-width: 230px; justify-self: center; width: 100%; background: #fff; border-radius: 6px; box-shadow: var(--shadow-lift); padding: 9% 10%; display: grid; align-content: start; gap: 6px; transform: rotate(-2deg); transition: transform 400ms var(--ease); }
-.page-thumb:hover { transform: rotate(0) scale(1.03); }
-.page-thumb i { display: block; height: 5px; border-radius: 3px; background: #d7d7dc; }
-.page-thumb i.h { height: 10px; width: 55%; background: #1c1c1e; margin-bottom: 6px; }
-.page-thumb i.s { width: 30%; background: #0062cc; margin-top: 8px; }
+.resume { display: block; }
+.cv-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 16px 24px; }
+.cv-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+/* A readable slice of the real page (about 12px text at 680px wide); the toggle shows the rest */
+.cv-page { position: relative; margin: 28px auto 0; max-width: 680px; max-height: 440px; overflow: hidden; border-radius: 10px; background: #fff; box-shadow: var(--shadow-lift); transition: max-height 500ms var(--ease); }
+.cv-page img { display: block; width: 100%; height: auto; }
+.cv-page::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 96px; background: linear-gradient(to bottom, rgb(255 255 255 / 0), #fff); pointer-events: none; transition: opacity 300ms var(--ease); }
+.cv-page.full { max-height: 900px; }
+.cv-page.full::after { opacity: 0; }
+.btn.cv-more { display: flex; width: fit-content; margin: 16px auto 0; }
 .contact { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 32px; }
 .field { display: grid; gap: 6px; margin-bottom: 14px; }
 .field label { font-size: 15px; font-weight: 500; }
@@ -146,7 +150,7 @@ footer { padding-top: 40px; padding-bottom: 56px; }
   .hero { min-height: auto; padding-top: 128px; padding-bottom: 48px; }
   .panel { border-radius: 26px; }
   .filters .seg { border-radius: 22px; }
-  .page-thumb { max-width: 170px; }
+  .cv-page { max-height: 340px; }
 }
 </style>
 </head>
@@ -239,15 +243,21 @@ footer { padding-top: 40px; padding-bottom: 56px; }
 </div></div></section>
 
 <section class="sec" id="resume" aria-labelledby="cv-h"><div class="wrap"><div class="panel glass resume" data-refract="1.6" data-refract-blur="12" data-refract-bezel="34" data-reveal>
-  <div>
-    <h2 id="cv-h">Résumé</h2>
-    <p class="sub" style="margin-top:8px">One page, kept current.</p>
-    <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:20px">
-      <a class="btn primary" href="resume.pdf" download="Shlok_Desai_Resume.pdf" data-ev="resume"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v12m0 0-5-5m5 5 5-5M5 20h14"/></svg>Download PDF</a>
+  <div class="cv-head">
+    <div>
+      <h2 id="cv-h">Résumé</h2>
+      <p class="sub" style="margin-top:8px">One page, kept current.</p>
+      <p class="tiny" style="margin-top:6px" id="cvUpd"></p>
     </div>
-    <p class="tiny" style="margin-top:14px" id="cvUpd"></p>
+    <div class="cv-actions">
+      <a class="btn primary" href="resume.pdf" download="Shlok_Desai_Resume.pdf" data-ev="resume"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v12m0 0-5-5m5 5 5-5M5 20h14"/></svg>Download PDF</a>
+      <a class="btn" href="resume.pdf" target="_blank" rel="noopener" data-ev="resume" style="background:var(--surface)">Open full size</a>
+    </div>
   </div>
-  <figure class="page-thumb" aria-hidden="true"><i class="h"></i><i style="width:80%"></i><i class="s"></i><i></i><i style="width:92%"></i><i style="width:70%"></i><i class="s"></i><i></i><i style="width:86%"></i><i style="width:64%"></i><i class="s"></i><i style="width:90%"></i><i style="width:75%"></i></figure>
+  <figure class="cv-page" id="cvPage">
+    <img src="img/resume-760.webp" srcset="img/resume-760.webp 760w, img/resume-1440.webp 1440w" sizes="(max-width: 760px) calc(100vw - 72px), 680px" width="1440" height="1864" loading="lazy" decoding="async" alt="Page one of Shlok Desai's résumé: computer science at the University of Maryland, software engineering at Amazon, machine learning at Stanford's CogT Lab, Booz Allen Hamilton, and recent agent projects.">
+  </figure>
+  <button class="btn cv-more" type="button" id="cvMore" aria-expanded="false" aria-controls="cvPage" style="background:var(--surface)">Show the whole page</button>
 </div></div></section>
 
 <section class="sec" id="contact" aria-labelledby="ct-h"><div class="wrap"><div class="panel glass contact" data-refract="1.6" data-refract-blur="12" data-refract-bezel="34" data-reveal>
@@ -285,6 +295,11 @@ footer { padding-top: 40px; padding-bottom: 56px; }
   $("lede").textContent = S.oneLiner;
   $("email").textContent = S.email;
   $("cvUpd").textContent = "Updated " + S.resumeUpdated;
+  $("cvMore").addEventListener("click", (ev) => {
+    const full = $("cvPage").classList.toggle("full");
+    ev.currentTarget.setAttribute("aria-expanded", String(full));
+    ev.currentTarget.textContent = full ? "Show less" : "Show the whole page";
+  });
   $("theme").addEventListener("click", () => { const v = U.theme.toggle(); const u = new URL(location.href); u.searchParams.set("theme", v); history.replaceState(null, "", u); });
 
   /* ---------- Timeline ---------- */
