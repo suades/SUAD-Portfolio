@@ -77,6 +77,17 @@ describe("startBeacon", () => {
     expect(sent[0].ev.sid).toMatch(/^s_[a-z0-9]{12}$/);
   });
 
+  it("does not throw when merely reading window.localStorage throws (blocked storage)", () => {
+    const sent = [];
+    const win = { location: { hostname: "suad-portfolio.netlify.app", pathname: "/index.html", search: "" }, screen: { width: 1, height: 1 } };
+    Object.defineProperty(win, "localStorage", { get() { throw new Error("SecurityError"); } });
+    Object.defineProperty(win, "sessionStorage", { get() { throw new Error("SecurityError"); } });
+    let b;
+    expect(() => { b = startBeacon({ win, doc: document, nav: { language: "en" }, rng: () => 0.5, now: () => 0, referrer: "", post: (u, body) => sent.push(JSON.parse(body)) }); }).not.toThrow();
+    expect(sent.map((e) => e.type)).toEqual(["view"]);
+    b.stop();
+  });
+
   it("allows localhost when allowLocal is set", () => {
     expect(go({ loc: { hostname: "127.0.0.1" }, allowLocal: true }).sent).toHaveLength(1);
   });
