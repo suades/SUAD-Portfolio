@@ -33,3 +33,4 @@ scripts/specdev/config.env
 /dist
 .netlify/
 design/mockups/shots/
+.check-dist/
