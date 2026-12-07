@@ -34,3 +34,4 @@ scripts/specdev/config.env
 .netlify/
 design/mockups/shots/
 .check-dist/
+.artifact-dist/
