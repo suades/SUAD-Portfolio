@@ -20,11 +20,12 @@ describe("progress", () => {
 });
 
 describe("intensity", () => {
-  it("is 0.03 + 0.97 * p^1.5, clamped", () => {
-    expect(intensity(0)).toBeCloseTo(0.03, 12);
+  it("is 0 at the top, then 0.03 + 0.97 * p^1.5, clamped", () => {
+    expect(intensity(0)).toBe(0);
+    expect(intensity(0.001)).toBeCloseTo(0.03 + 0.97 * 0.001 ** 1.5, 12);
     expect(intensity(1)).toBeCloseTo(1, 12);
     expect(intensity(0.25)).toBeCloseTo(0.03 + 0.97 * 0.125, 12);
-    expect(intensity(-1)).toBeCloseTo(0.03, 12);
+    expect(intensity(-1)).toBe(0);
     expect(intensity(2)).toBeCloseTo(1, 12);
   });
   it("rises at every quarter", () => {
@@ -34,10 +35,10 @@ describe("intensity", () => {
 });
 
 describe("spawnRate and activePathCount", () => {
-  it("spawnRate is 0.5 + 44 * I^2 packets per second", () => {
-    expect(spawnRate(0)).toBeCloseTo(0.5, 12);
-    expect(spawnRate(1)).toBeCloseTo(44.5, 12);
-    expect(spawnRate(0.5)).toBeCloseTo(11.5, 12);
+  it("spawnRate is 0 with no intensity, else 0.5 + 90 * I^2 packets per second", () => {
+    expect(spawnRate(0)).toBe(0);
+    expect(spawnRate(1)).toBeCloseTo(90.5, 12);
+    expect(spawnRate(0.5)).toBeCloseTo(23, 12);
   });
   it("activePathCount opens more paths as intensity grows, at least 2, at most total", () => {
     expect(activePathCount(0.03, 18)).toBe(5);
@@ -56,17 +57,28 @@ describe("createFlow", () => {
 
   it("spawns by accumulating spawnRate * dt and gives packets speed and size from rng", () => {
     const f = createFlow({ paths: fakePaths(18), rng: constRng(0.5) });
-    // I = 1 -> 44.5 per second; dt 0.1 -> 4.45 -> 4 spawned, 0.45 carried
+    // I = 1 -> 90.5 per second; dt 0.1 -> 9.05 -> 9 spawned, 0.05 carried
     const r = f.step(0.1, 1);
-    expect(r.spawned).toBe(4);
-    expect(f.packets).toHaveLength(4);
+    expect(r.spawned).toBe(9);
+    expect(f.packets).toHaveLength(9);
     const p = f.packets[0];
     expect(p.path).toBe(9); // floor(0.5 * activePathCount(1, 18) = 18)
     expect(p.speed).toBeCloseTo(0.18 + 0.5 * 0.24, 12);
     expect(p.size).toBeCloseTo(1.2 + 0.5 * 1.4, 12);
     expect(p.t).toBe(0);
-    const r2 = f.step(0.1, 1); // 0.45 + 4.45 = 4.9 -> 4 more
-    expect(r2.spawned).toBe(4);
+    const r2 = f.step(0.1, 1); // 0.05 + 9.05 = 9.1 -> 9 more
+    expect(r2.spawned).toBe(9);
+  });
+
+  it("rate scales how many packets spawn", () => {
+    const f = createFlow({ paths: fakePaths(18), rng: constRng(0.5), rate: 0.35 });
+    expect(f.step(0.1, 1).spawned).toBe(3); // 90.5 * 0.35 * 0.1 = 3.17
+  });
+
+  it("spawns nothing at zero intensity (the first screen)", () => {
+    const f = createFlow({ paths: fakePaths(18), rng: constRng(0.5) });
+    for (let i = 0; i < 100; i++) f.step(0.1, 0);
+    expect(f.packets).toHaveLength(0);
   });
 
   it("only picks among the first activePathCount paths", () => {
@@ -79,7 +91,7 @@ describe("createFlow", () => {
 
   it("advances packets by speed * dt and counts arrivals at t >= 1", () => {
     const f = createFlow({ paths: fakePaths(18), rng: constRng(0) }); // speed 0.18
-    f.step(0.1, 1); // spawns 4 at t = 0 (spawned packets are not advanced in the step that creates them)
+    f.step(0.1, 1); // spawns 9 at t = 0 (spawned packets are not advanced in the step that creates them)
     expect(f.packets.every((p) => p.t === 0)).toBe(true);
     f.step(0.05, 0); // advance 0.009
     expect(f.packets[0].t).toBeCloseTo(0.009, 12);
@@ -93,7 +105,7 @@ describe("createFlow", () => {
   it("clamps dt to 0.1 s (a background tab coming back does not burst)", () => {
     const f = createFlow({ paths: fakePaths(18), rng: constRng(0.5) });
     const r = f.step(5, 1);
-    expect(r.spawned).toBe(4);
+    expect(r.spawned).toBe(9);
   });
 
   it("never holds more than maxPackets and drops the backlog when full", () => {

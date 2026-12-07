@@ -64,7 +64,6 @@ export function start(opts = {}) {
   let flow = null;
   let colors = [];
   let alpha = 0.6;
-  let mono = "ui-monospace, Menlo, monospace";
   const decoRng = mulberry32(hashSeed("deco"));
   let rafId = null;
   let last = null;
@@ -82,7 +81,6 @@ export function start(opts = {}) {
     );
     const a = parseFloat(cs.getPropertyValue("--stream-alpha"));
     alpha = a || 0.6;
-    mono = cs.getPropertyValue("--font-mono").trim() || mono;
   }
 
   function build() {
@@ -96,12 +94,13 @@ export function start(opts = {}) {
     for (const p of paths) p.len = pathLength(p);
     const q = sideQuotas(count);
     canvas.dataset.sides = `left:${q.left},right:${q.right},top:${q.top},bottom:${q.bottom}`;
-    if (!flow) flow = createFlow({ paths, rng: mulberry32(hashSeed("flow")) });
+    // phones have fewer, shorter paths: a third of the rate keeps the bits apart
+    if (!flow) flow = createFlow({ paths, rng: mulberry32(hashSeed("flow")), rate: w < 640 ? 0.35 : 1 });
     lastBuild = performance.now();
   }
 
-  /* Packets are drawn as data on a bus: dashed trace lines, trains of square bits
-     (lit = 1, dim = 0), and now and then a hex pair or a short token in monospace. */
+  /* Packets are drawn as data on a bus: dashed trace lines and trains of square
+     bits (lit = 1, dim = 0) that lengthen as the reader scrolls. */
   function draw(I, withPackets, now = 0) {
     if (!ctx) return;
     const dpr = Math.min(win.devicePixelRatio || 1, 2);
@@ -109,6 +108,9 @@ export function start(opts = {}) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
 
+    canvas.dataset.coverage = "0";
+    // nothing on the first screen until the reader scrolls (packets already in flight drain out)
+    if (!(I > 0) && !(withPackets && flow && flow.packets.length)) { ctx.globalAlpha = 1; return; }
     const n = activePathCount(I, paths.length);
     ctx.lineCap = "butt";
     ctx.setLineDash([5, 7]);
@@ -126,18 +128,18 @@ export function start(opts = {}) {
     ctx.setLineDash([]);
 
     if (withPackets && flow) {
-      ctx.font = `600 11px ${mono}`;
-      ctx.textBaseline = "middle";
+      let filled = 0;
       for (const pkt of flow.packets) {
         const path = paths[pkt.path];
         if (!path) continue;
-        if (!pkt.deco) pkt.deco = makeDeco(decoRng);
+        if (!pkt.deco) pkt.deco = makeDeco(decoRng, I);
         const color = colors[path.color] || colors[0];
         // fade in off the edge, fade out into the letter so S.U.A.D stays clean
         const fade = Math.min(1, pkt.t / 0.08, (1 - pkt.t) / 0.12);
         const side = 2 + pkt.size;
         const gap = (side + 2.5) / (path.len || 300);
-        const bits = pkt.deco.kind === "bits" ? pkt.deco.bits : [1, 0, 1];
+        const bits = pkt.deco.bits;
+        filled += bits.length * (side + 2.5);
         ctx.fillStyle = color;
         for (let k = 0; k < bits.length; k++) {
           const t = pkt.t - k * gap;
@@ -146,13 +148,11 @@ export function start(opts = {}) {
           ctx.globalAlpha = Math.min(1, alpha * fade * (bits[k] ? 1.25 : 0.4));
           ctx.fillRect(pt.x - side / 2, pt.y - side / 2, side, side);
         }
-        // phones keep only the rarer tokens as text, so the small screen stays readable
-        if (pkt.deco.kind === "token" || (pkt.deco.kind === "hex" && w >= 640)) {
-          const pt = pointAt(path, pkt.t);
-          ctx.globalAlpha = Math.min(1, alpha * fade * 1.15);
-          ctx.fillText(pkt.deco.text, pt.x + side + 3, pt.y - side - 4);
-        }
       }
+      // share of the active paths' length covered by bits (1 = a solid stream)
+      let total = 0;
+      for (let i = 0; i < n; i++) total += paths[i].len || 0;
+      canvas.dataset.coverage = total ? (filled / total).toFixed(2) : "0";
     }
 
     // arrivals: a small square ping in the stream's colour

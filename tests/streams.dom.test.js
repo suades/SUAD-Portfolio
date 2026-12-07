@@ -68,7 +68,8 @@ describe("streams canvas", () => {
     expect(raf).toHaveBeenCalled();
     c.tick(1000); c.tick(1100);
     expect(c.canvas.dataset.state).toBe("running");
-    expect(Number(c.canvas.dataset.intensity)).toBeCloseTo(0.03, 3);
+    expect(Number(c.canvas.dataset.intensity)).toBe(0);
+    expect(Number(c.canvas.dataset.packets)).toBe(0);
     win.scrollY = 3100; // bottom: scrollHeight 4000 - innerHeight 900
     for (let t = 1200; t < 12000; t += 100) c.tick(t);
     expect(Number(c.canvas.dataset.intensity)).toBeCloseTo(1, 3);
@@ -77,7 +78,8 @@ describe("streams canvas", () => {
     expect(calls.bezierCurveTo).toBeGreaterThan(0);
     // Packets look like data: square bits, monospace labels, dashed bus lines
     expect(calls.fillRect).toBeGreaterThan(0);
-    expect(calls.fillText).toBeGreaterThan(0);
+    expect(calls.fillText).toBeUndefined(); // bits only, no words
+    expect(Number(c.canvas.dataset.coverage)).toBeGreaterThan(0.6); // near-continuous at the bottom
     expect(calls.setLineDash).toBeGreaterThan(0);
     c.stop();
   });
@@ -91,12 +93,15 @@ describe("streams canvas", () => {
     for (let t = 1000; t < 11000; t += 100) bottom.c.tick(t);
     const nBottom = Number(bottom.c.canvas.dataset.packets);
     bottom.c.stop();
-    expect(nTop).toBeLessThanOrEqual(5);
-    expect(nBottom).toBeGreaterThan(nTop * 10);
+    expect(nTop).toBe(0);
+    expect(nBottom).toBeGreaterThan(100);
   });
 
   it("reduced motion: no animation loop, static paths, zero packets", () => {
-    const { c, raf, calls } = setup({ reduced: true });
+    const top = setup({ reduced: true });
+    expect(top.calls.bezierCurveTo).toBeUndefined(); // nothing on the first screen
+    top.c.stop();
+    const { c, raf, calls } = setup({ reduced: true, scrollY: 1500 });
     expect(raf).not.toHaveBeenCalled();
     expect(c.canvas.dataset.state).toBe("static");
     expect(c.canvas.dataset.packets).toBe("0");

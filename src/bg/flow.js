@@ -14,10 +14,12 @@ export function progress(scrollY, scrollHeight, innerHeight) {
 /**
  * Stream intensity from scroll progress.
  * @param {number} p - scroll progress in [0, 1]
- * @returns {number} intensity in [0.03, 1]
+ * @returns {number} intensity: 0 at the very top, then [0.03, 1]
  */
 export function intensity(p) {
-  const c = Math.min(Math.max(p, 0), 1);
+  // Nothing flows until the reader starts scrolling
+  if (!(p > 0)) return 0;
+  const c = Math.min(p, 1);
   return 0.03 + 0.97 * c ** 1.5;
 }
 
@@ -27,7 +29,8 @@ export function intensity(p) {
  * @returns {number}
  */
 export function spawnRate(I) {
-  return 0.5 + 44 * I * I;
+  if (!(I > 0)) return 0;
+  return 0.5 + 90 * I * I;
 }
 
 /**
@@ -42,10 +45,10 @@ export function activePathCount(I, total) {
 
 /**
  * Create a packet flow simulation.
- * @param {{ paths: Array, rng: () => number, maxPackets?: number }} opts
+ * @param {{ paths: Array, rng: () => number, maxPackets?: number, rate?: number }} opts  rate scales spawnRate (phones use less)
  * @returns {{ packets: Array, arrivals: number, step: (dt: number, I: number) => { spawned: number, arrived: number } }}
  */
-export function createFlow({ paths, rng, maxPackets = 220 }) {
+export function createFlow({ paths, rng, maxPackets = 520, rate = 1 }) {
   let acc = 0;
   const packets = [];
 
@@ -70,7 +73,7 @@ export function createFlow({ paths, rng, maxPackets = 220 }) {
       flow.arrivals += arrived;
 
       // 2. Spawn new packets
-      acc += spawnRate(I) * dt;
+      acc += spawnRate(I) * rate * dt;
       let spawned = 0;
       const nPaths = paths.length;
       while (acc >= 1 && packets.length < maxPackets) {
