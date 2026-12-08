@@ -121,3 +121,11 @@ describe("BOT_RE", () => {
     expect(BOT_RE.test("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1")).toBe(false);
   });
 });
+
+describe("view function config", () => {
+  it("serves /api/view and rate limits each IP (a real visit sends about a dozen events)", async () => {
+    const { config } = await import("../netlify/functions/view.mjs");
+    expect(config.path).toBe("/api/view");
+    expect(config.rateLimit).toEqual({ windowLimit: 60, windowSize: 60, aggregateBy: ["ip", "domain"] });
+  });
+});

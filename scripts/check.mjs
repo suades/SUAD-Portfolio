@@ -7,6 +7,7 @@ import { dirname, join, extname, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execSync } from "node:child_process";
 import http from "node:http";
+import { inflateSync } from "node:zlib";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const out = join(root, ".check-dist");
@@ -322,11 +323,15 @@ if (want("timeline")) {
 }
 
 if (want("resume")) {
-  // the served PDF: one page, no local paths or TeX metadata
+  // the served PDF: one page, no local paths, TeX metadata or phone number
   const pdf = Buffer.from(await (await fetch(url("resume.pdf"))).arrayBuffer());
   const latin = pdf.toString("latin1");
   if (pdf.length < 50000) fail(`resume: resume.pdf is only ${pdf.length} bytes`);
   if (/\/Users\/|[A-Z]:\\|PTEX\.|MiKTeX|\/CreationDate|\.tex\b/.test(latin)) fail("resume: resume.pdf carries local paths or TeX metadata");
+  // no phone number anywhere, including inside the compressed page streams
+  const streams = [latin];
+  for (const m of latin.matchAll(/stream\r?\n([\s\S]*?)endstream/g)) { try { streams.push(inflateSync(Buffer.from(m[1], "latin1")).toString("latin1")); } catch {} }
+  if (streams.some((t) => /\d{3}\)?[-. ]\d{3}[-.]\d{4}|tel:/.test(t))) fail("resume: resume.pdf contains a phone number");
   for (const vp of [{ width: 1440, height: 900, tag: "desktop" }, { width: 375, height: 812, tag: "phone" }]) for (const scheme of ["light", "dark"]) {
     const label = `resume ${vp.tag} ${scheme}`;
     const { ctx, pg, errors } = await open("index.html", { vp, scheme });
