@@ -3,7 +3,7 @@
    unmeasured values are left out. kind: work | research | passion. end: null = still going. */
 window.SUAD = {
   fullName: "Shlok Urvee Amit Desai",
-  oneLiner: "Software engineer at Amazon.",
+  oneLiner: "Software engineer. Distributed systems and AI.",
   email: "shlokd@umd.edu",
   links: [
     { label: "GitHub", href: "https://github.com/suades" },
