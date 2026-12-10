@@ -12,7 +12,8 @@
 <link rel="stylesheet" href="/src/styles/glass.css">
 <style>
 /* Hero */
-.hero { position: sticky; top: 0; z-index: 0; --p: 0; min-height: 100svh; display: grid; align-content: center; padding-top: 120px; padding-bottom: 72px; }
+.hero { position: sticky; top: 0; z-index: 0; --p: 0; overflow-x: clip; min-height: 100svh; display: grid; grid-template-columns: minmax(0, 1fr); align-content: center; padding-top: 120px; padding-bottom: 72px; }
+.hero > .wrap { width: 100%; box-sizing: border-box; } /* auto margins in a grid would size the wrap to the unwrapped full name */
 .hero-name { display: inline-block; white-space: nowrap; transform-origin: 0 60%; font: 700 clamp(64px, 17vw, 128px)/0.95 var(--font-display); letter-spacing: -0.035em; color: var(--label); transition: transform 900ms var(--ease); }
 .hero-name .ch { display: none; }
 .hero-name .ch.t, .hero-name .ini.t { display: inline-block; }
@@ -428,7 +429,13 @@ footer { padding-top: 40px; padding-bottom: 56px; }
   const name = $("hero-name"), chars = [...name.querySelectorAll(".ch")];
   let timers = [];
   const later = (fn, ms) => timers.push(setTimeout(fn, ms));
-  const fitScale = () => { chars.forEach((c) => c.classList.add("t")); return Math.min(1, name.parentElement.clientWidth / name.scrollWidth); };
+  // the full name is wider than a phone: scale it to the wrap's content box (clip keeps the page from widening while it types)
+  const fitScale = () => {
+    chars.forEach((c) => c.classList.add("t"));
+    const wrap = name.parentElement, cs = getComputedStyle(wrap);
+    const avail = wrap.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    return Math.min(1, (avail * 0.98) / name.scrollWidth);
+  };
   const finish = (instant) => {
     if (instant) { name.style.transition = "none"; chars.forEach((c) => c.classList.add("t")); }
     name.classList.add("morph");

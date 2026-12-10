@@ -55,7 +55,7 @@ export function start(opts = {}) {
   const canvas = doc.createElement("canvas");
   canvas.id = "streams";
   canvas.setAttribute("aria-hidden", "true");
-  canvas.style.cssText = "position:fixed;inset:0;width:100%;height:100%;z-index:-1;pointer-events:none";
+  canvas.style.cssText = "position:fixed;top:0;left:0;width:100%;height:100%;z-index:-1;pointer-events:none";
   doc.body.prepend(canvas);
 
   const ctx = getContext(canvas);
@@ -73,6 +73,23 @@ export function start(opts = {}) {
   let currentTargets = null;
   let resizeTimer = null;
   let observer = null;
+  let size = { w: 0, h: 0 };
+
+  /* Phones change innerHeight as the address bar slides in and out while scrolling.
+     The canvas takes the tallest (address bar hidden) height when the browser can
+     report it, and only rebuilds for a new width or a height change of more than
+     200px, so the paths, and the bits on them, stay put. */
+  function viewHeight() {
+    let tall = 0;
+    try {
+      const probe = doc.createElement("div");
+      probe.style.cssText = "position:fixed;top:0;height:100lvh;width:0;visibility:hidden;pointer-events:none";
+      doc.body.appendChild(probe);
+      tall = probe.getBoundingClientRect().height;
+      probe.remove();
+    } catch {}
+    return Math.round(Math.max(win.innerHeight, tall || 0));
+  }
 
   function readColors() {
     const cs = win.getComputedStyle(doc.documentElement);
@@ -84,10 +101,12 @@ export function start(opts = {}) {
   }
 
   function build() {
-    const w = win.innerWidth, h = win.innerHeight;
+    const w = win.innerWidth, h = viewHeight();
+    size = { w, h };
     const dpr = Math.min(win.devicePixelRatio || 1, 2);
     canvas.width = Math.round(w * dpr);
     canvas.height = Math.round(h * dpr);
+    canvas.style.height = h + "px";
     const count = w < 640 ? 11 : 18;
     currentTargets = readTargets(doc, win);
     paths = makePaths({ width: w, height: h, targets: currentTargets, count, rng: mulberry32(hashSeed(w + "x" + h)) });
@@ -104,7 +123,7 @@ export function start(opts = {}) {
   function draw(I, withPackets, now = 0) {
     if (!ctx) return;
     const dpr = Math.min(win.devicePixelRatio || 1, 2);
-    const w = win.innerWidth, h = win.innerHeight;
+    const { w, h } = size;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
 
@@ -177,6 +196,7 @@ export function start(opts = {}) {
   function onResize() {
     if (resizeTimer) clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => {
+      if (win.innerWidth === size.w && Math.abs(win.innerHeight - size.h) <= 200) return;
       build();
       if (reduced) drawStatic();
     }, 150);

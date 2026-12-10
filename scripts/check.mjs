@@ -155,6 +155,13 @@ if (want("intro")) {
     const mid = await pg.evaluate(() => ({ typed: document.querySelectorAll("#hero-name .ch.t").length, total: document.querySelectorAll("#hero-name .ch").length, lede: getComputedStyle(document.getElementById("lede")).opacity }));
     if (!(mid.typed > 0 && mid.typed < mid.total)) fail(`${label}: not typing (${mid.typed}/${mid.total})`);
     if (mid.lede !== "0") fail(`${label}: one-liner visible before the name finished`);
+    // while the full name types out it must fit the screen and must not widen the page (phones)
+    for (const at of [0, 1000]) {
+      if (at) await pg.waitForTimeout(at);
+      const fit = await pg.evaluate(() => { const r = document.getElementById("hero-name").getBoundingClientRect(); return { right: Math.round(r.right), vw: document.documentElement.clientWidth, sw: document.documentElement.scrollWidth, typed: document.querySelectorAll("#hero-name .ch.t").length }; });
+      if (fit.right > fit.vw || fit.sw > fit.vw) fail(`${label}: full name overflows while typing (${fit.typed} letters, right ${fit.right}, page ${fit.sw} > ${fit.vw})`);
+      else if (at) console.log(`     ${label}: full name fits while typing (${fit.typed} letters, right edge ${fit.right}/${fit.vw})`);
+    }
     try { await pg.waitForFunction(() => window.__introDone > 0, null, { timeout: 5000 - (Date.now() - t0) }); console.log(`     ${label}: done ${Date.now() - t0}ms`); }
     catch { fail(`${label}: did not finish within 5s`); }
     await pg.waitForTimeout(1000);

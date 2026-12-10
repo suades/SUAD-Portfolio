@@ -168,3 +168,27 @@ describe("readTargets", () => {
     expect(readTargets(document, { innerWidth: 1000, innerHeight: 800 })).toEqual([{ x: 250, y: 280, w: 500, h: 240 }]);
   });
 });
+
+describe("phone address bar", () => {
+  it("keeps the same paths when only the height changes by an address bar (up to 200px)", () => {
+    vi.useFakeTimers();
+    const { c, win } = setup({ w: 390, h: 700 });
+    const before = { w: c.canvas.width, h: c.canvas.height, css: c.canvas.style.height };
+    expect(before.css).toBe("700px");
+    win.innerHeight = 780; win.fire("resize"); vi.advanceTimersByTime(300);
+    win.innerHeight = 640; win.fire("resize"); vi.advanceTimersByTime(300);
+    expect({ w: c.canvas.width, h: c.canvas.height, css: c.canvas.style.height }).toEqual(before);
+    c.stop(); vi.useRealTimers();
+  });
+
+  it("rebuilds when the width changes (rotation) or the height changes a lot", () => {
+    vi.useFakeTimers();
+    const { c, win } = setup({ w: 390, h: 700 });
+    win.innerWidth = 844; win.innerHeight = 390; win.fire("resize"); vi.advanceTimersByTime(300);
+    expect(c.canvas.width).toBe(1688);
+    expect(c.canvas.style.height).toBe("390px");
+    win.innerHeight = 700; win.fire("resize"); vi.advanceTimersByTime(300);
+    expect(c.canvas.style.height).toBe("700px");
+    c.stop(); vi.useRealTimers();
+  });
+});
