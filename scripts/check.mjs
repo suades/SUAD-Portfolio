@@ -290,10 +290,11 @@ if (want("timeline")) {
   if ((await visible()).length !== order.want.length) fail("timeline: clear did not restore every entry");
   const link = pg.locator("#tl .ev-link").nth(10);
   await link.scrollIntoViewIfNeeded(); await link.hover(); await pg.waitForTimeout(400);
-  const pv = await pg.evaluate(() => { const p = document.getElementById("pop"); return { show: p.classList.contains("show"), img: !!p.querySelector("svg.cover, img.cover"), tags: p.querySelectorAll(".tags span").length, text: p.innerText }; });
+  const pv = await pg.evaluate(() => { const p = document.getElementById("pop"); const r = p.getBoundingClientRect(); return { show: p.classList.contains("show"), img: !!p.querySelector("svg.cover, img.cover"), tags: p.querySelectorAll(".tags span").length, text: p.innerText, onScreen: r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth, top: Math.round(r.top) }; });
   const ten = order.want[10];
   const one = await pg.evaluate((s) => SUAD.entries.find((x) => x.slug === s).oneLiner, ten);
   if (!pv.show || !pv.img || pv.tags < 3 || !pv.text.includes(one)) fail(`timeline: hover preview incomplete ${JSON.stringify({ ...pv, text: pv.text.slice(0, 40) })}`);
+  if (!pv.onScreen) fail(`timeline: hover preview opened off screen (top ${pv.top}px)`);
   await pg.screenshot({ path: join(shots, "timeline-hover-desktop.png") });
   await Promise.all([pg.waitForURL(/project\.html\?p=/), link.click()]);
   if (!pg.url().includes("p=" + ten)) fail(`timeline: click opened ${pg.url()}`);
