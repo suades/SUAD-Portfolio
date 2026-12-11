@@ -155,6 +155,18 @@ if (want("intro")) {
     const mid = await pg.evaluate(() => ({ typed: document.querySelectorAll("#hero-name .ch.t").length, total: document.querySelectorAll("#hero-name .ch").length, lede: getComputedStyle(document.getElementById("lede")).opacity }));
     if (!(mid.typed > 0 && mid.typed < mid.total)) fail(`${label}: not typing (${mid.typed}/${mid.total})`);
     if (mid.lede !== "0") fail(`${label}: one-liner visible before the name finished`);
+    // while the intro plays the rest of the page stays hidden, the page cannot scroll and the nav is not clickable
+    await pg.mouse.move(vp.width / 2, vp.height / 2); await pg.mouse.wheel(0, 700); await pg.keyboard.press("End"); await pg.evaluate(() => scrollBy(0, 600)); await pg.waitForTimeout(250);
+    const lock = await pg.evaluate(() => {
+      const seen = (el) => { for (let n = el; n && n.nodeType === 1; n = n.parentElement) { const cs = getComputedStyle(n); if (cs.visibility === "hidden" || cs.display === "none" || parseFloat(cs.opacity) < 0.05) return false; } return true; };
+      const a = document.querySelector(".nav ul a, .nav a"), r = a.getBoundingClientRect(), hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return { done: document.body.classList.contains("done"), y: scrollY, about: seen(document.querySelector("#about .panel")), footer: seen(document.querySelector("footer") || document.body), navClick: !!hit && !!hit.closest(".nav") && getComputedStyle(hit).pointerEvents !== "none" && seen(hit) };
+    });
+    if (lock.done) fail(`${label}: intro already finished before the lock check`);
+    if (lock.y !== 0) fail(`${label}: page scrolled during the intro (scrollY ${lock.y})`);
+    if (lock.about) fail(`${label}: About visible during the intro`);
+    if (lock.navClick) fail(`${label}: nav clickable during the intro`);
+    if (!lock.y && !lock.about && !lock.navClick) console.log(`     ${label}: page locked while the intro plays`);
     // while the full name types out it must fit the screen and must not widen the page (phones)
     for (const at of [0, 1000]) {
       if (at) await pg.waitForTimeout(at);
@@ -164,6 +176,12 @@ if (want("intro")) {
     }
     try { await pg.waitForFunction(() => window.__introDone > 0, null, { timeout: 5000 - (Date.now() - t0) }); console.log(`     ${label}: done ${Date.now() - t0}ms`); }
     catch { fail(`${label}: did not finish within 5s`); }
+    // once it is done the page scrolls normally and About reveals
+    await pg.mouse.wheel(0, 900); await pg.waitForTimeout(1200);
+    const free = await pg.evaluate(() => ({ y: scrollY, about: parseFloat(getComputedStyle(document.querySelector("#about .panel")).opacity), vis: getComputedStyle(document.querySelector("#about .panel")).visibility }));
+    if (free.y < 100 || free.about < 0.9 || free.vis !== "visible") fail(`${label}: page not usable after the intro (scrollY ${free.y}, About opacity ${free.about}, ${free.vis})`);
+    else console.log(`     ${label}: scrolls and reveals About after the intro`);
+    await pg.evaluate(() => scrollTo(0, 0));
     await pg.waitForTimeout(1000);
     const st = await pg.evaluate(() => {
       const name = document.getElementById("hero-name");
@@ -193,6 +211,9 @@ if (want("intro")) {
   const { ctx, pg } = await open("index.html", { vp: { width: 375, height: 812 }, reduce: true });
   const done = await pg.evaluate(() => window.__introDone || 0);
   if (!(done > 0)) fail("reduced motion: intro not instant");
+  await pg.mouse.move(187, 400); await pg.mouse.wheel(0, 600); await pg.waitForTimeout(300);
+  const rm = await pg.evaluate(() => ({ y: scrollY, locked: document.documentElement.classList.contains("intro"), about: document.querySelector("#about .panel").classList.contains("in") }));
+  if (rm.locked || rm.y < 100 || !rm.about) fail(`reduced motion: page not usable right away (${JSON.stringify(rm)})`);
   await ctx.close();
 }
 

@@ -8,6 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script>document.documentElement.classList.add("intro")</script>
 <script src="js/timeline.js"></script>
 <link rel="stylesheet" href="/src/styles/glass.css">
 <style>
@@ -25,6 +26,9 @@
 .hero-name.morph .caret { display: none; }
 @keyframes blink { 50% { opacity: 0; } }
 .lede { margin-top: 22px; max-width: 40ch; text-wrap: balance; font: 500 clamp(22px, 2.6vw, 30px)/1.3 var(--font-display); letter-spacing: -0.02em; }
+/* While the intro plays only the hero exists: no scrolling, no sections, no nav (the class is removed when the intro ends) */
+html.intro { overflow: hidden; overscroll-behavior: none; }
+html.intro .sec, html.intro footer, html.intro .nav { visibility: hidden; pointer-events: none; }
 .reveal { opacity: 0; transform: translateY(14px); transition: opacity 600ms var(--ease), transform 600ms var(--ease); }
 .done .reveal { opacity: calc(1 - var(--p) * 1.7); transform: translateY(calc(var(--p) * -24px)); }
 /* Background mode: S.U.A.D spans the screen as a soft tint the glass bends (opacity per theme keeps text contrast) */
@@ -396,8 +400,10 @@ footer { padding-top: 40px; padding-bottom: 56px; }
 
   /* ---------- Reveal panels ---------- */
   const reveal = document.querySelectorAll("[data-reveal]");
-  if (U.reduce || !("IntersectionObserver" in window)) reveal.forEach((el) => el.classList.add("in"));
-  else { const io = new IntersectionObserver((es) => es.forEach((en) => { if (en.isIntersecting) { en.target.classList.add("in"); io.unobserve(en.target); } }), { rootMargin: "0px 0px -6% 0px" }); reveal.forEach((el) => io.observe(el)); }
+  const io = U.reduce || !("IntersectionObserver" in window) ? null
+    : new IntersectionObserver((es) => es.forEach((en) => { if (en.isIntersecting) { en.target.classList.add("in"); io.unobserve(en.target); } }), { rootMargin: "0px 0px -6% 0px" });
+  const startReveal = () => reveal.forEach((el) => (io ? io.observe(el) : el.classList.add("in")));
+  const resetReveal = () => reveal.forEach((el) => { if (io) io.unobserve(el); el.classList.remove("in"); });
   /* The intro's S.U.A.D stays pinned behind the page: the hero is sticky, sections slide over it,
      the one-liner and dock fade out, and the monogram grows a little and takes the accent colour. */
   const hero = document.querySelector(".hero"), fade = [$("lede"), $("dock"), document.querySelector(".cue")];
@@ -425,6 +431,17 @@ footer { padding-top: 40px; padding-bottom: 56px; }
   const name = $("hero-name"), chars = [...name.querySelectorAll(".ch")];
   let timers = [];
   const later = (fn, ms) => timers.push(setTimeout(fn, ms));
+  /* While the intro plays the page is locked to the top. overflow:hidden on <html> stops wheel and touch;
+     these listeners also stop scroll keys and pull back any scroll made another way (scripts, find-in-page). */
+  const KEYS = new Set([" ", "PageDown", "PageUp", "End", "Home", "ArrowDown", "ArrowUp"]);
+  const stop = (e) => { if (e.type !== "keydown" || KEYS.has(e.key)) e.preventDefault(); };
+  const pin = () => { if (scrollY) scrollTo(0, 0); };
+  const lock = (on) => {
+    document.documentElement.classList.toggle("intro", on);
+    const f = on ? addEventListener : removeEventListener;
+    ["wheel", "touchmove", "keydown"].forEach((t) => f(t, stop, { passive: false }));
+    f("scroll", pin, { passive: true });
+  };
   // the full name is wider than a phone: scale it to the wrap's content box (clip keeps the page from widening while it types)
   const fitScale = () => {
     chars.forEach((c) => c.classList.add("t"));
@@ -440,6 +457,7 @@ footer { padding-top: 40px; padding-bottom: 56px; }
     if (instant) collapse(); else requestAnimationFrame(() => requestAnimationFrame(collapse));
     later(() => {
       document.body.classList.add("done");
+      lock(false); startReveal();
       name.style.transition = "color 700ms var(--ease)";
       geo = null; onScroll();
       $("dock").setAttribute("data-refract", "0.9"); $("dock").setAttribute("data-refract-source", "#hero-name");
@@ -450,7 +468,8 @@ footer { padding-top: 40px; padding-bottom: 56px; }
   };
   const play = () => {
     timers.forEach(clearTimeout); timers = [];
-    document.body.classList.remove("done"); window.__introDone = 0; scrollTo(0, 0);
+    document.body.classList.remove("done"); window.__introDone = 0;
+    scrollTo(0, 0); lock(true); resetReveal();
     name.classList.remove("morph"); name.style.transition = "";
     name.querySelectorAll(".rest, .gap").forEach((c) => { c.style.maxWidth = ""; c.style.opacity = ""; });
     if (U.reduce) { name.style.transform = "none"; finish(true); return; }
